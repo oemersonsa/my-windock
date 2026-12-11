@@ -1,0 +1,141 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Dock.Models;
+
+namespace Dock.Controls;
+
+/// <summary>Um ícone do dock, com indicador de execução e transformação para a ampliação.</summary>
+public sealed class IconSlot : Grid
+{
+    public event EventHandler? Clicked;
+    public event EventHandler? RightClicked;
+    public event EventHandler? MiddleClicked;
+
+    private readonly Image _image;
+    private readonly Grid _fallback;
+    private readonly Border _dot;
+    private readonly ScaleTransform _scale = new(1, 1);
+    private readonly TranslateTransform _translate = new(0, 0);
+
+    public DockItem? Item { get; set; }
+    public double BaseCenter { get; set; }
+
+    public ScaleTransform ScaleTransform => _scale;
+    public TranslateTransform TranslateTransform => _translate;
+
+    public IconSlot(string label, double slotWidth, double slotHeight, double iconSize)
+    {
+        Width = slotWidth;
+        Height = slotHeight;
+        Background = Brushes.Transparent;
+        Cursor = Cursors.Hand;
+        SnapsToDevicePixels = true;
+        RenderTransformOrigin = new Point(0.5, 1);
+        RenderTransform = new TransformGroup { Children = { _scale, _translate } };
+        ToolTip = label;
+        ToolTipService.SetInitialShowDelay(this, 380);
+        ToolTipService.SetShowDuration(this, 4000);
+
+        _fallback = new Grid
+        {
+            Width = iconSize,
+            Height = iconSize,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 2, 0, 0),
+            IsHitTestVisible = false
+        };
+        _fallback.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(iconSize * 0.24),
+            Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)),
+            BorderThickness = new Thickness(1)
+        });
+        _fallback.Children.Add(new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(label) ? "?" : label[..1].ToUpperInvariant(),
+            FontSize = Math.Max(10, iconSize * 0.4),
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        Children.Add(_fallback);
+
+        _image = new Image
+        {
+            Width = iconSize,
+            Height = iconSize,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 2, 0, 0),
+            SnapsToDevicePixels = true,
+            Visibility = Visibility.Collapsed
+        };
+        RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.HighQuality);
+        RenderOptions.SetEdgeMode(_image, EdgeMode.Unspecified);
+        Children.Add(_image);
+
+        _dot = new Border
+        {
+            Width = 4,
+            Height = 4,
+            CornerRadius = new CornerRadius(2),
+            Background = Brushes.White,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 1),
+            Opacity = 0,
+            IsHitTestVisible = false
+        };
+        Children.Add(_dot);
+
+        MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            Clicked?.Invoke(this, EventArgs.Empty);
+        };
+        MouseRightButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            RightClicked?.Invoke(this, EventArgs.Empty);
+        };
+        MouseUp += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Middle) return;
+            e.Handled = true;
+            MiddleClicked?.Invoke(this, EventArgs.Empty);
+        };
+    }
+
+    public void SetIcon(ImageSource? icon)
+    {
+        if (icon == null)
+        {
+            _image.Source = null;
+            _image.Visibility = Visibility.Collapsed;
+            _fallback.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _image.Source = icon;
+        _image.Visibility = Visibility.Visible;
+        _fallback.Visibility = Visibility.Collapsed;
+    }
+
+    public void SetLabel(string label)
+    {
+        ToolTip = label;
+    }
+
+    public void SetState(bool running, bool active)
+    {
+        _dot.Opacity = running ? 1 : 0;
+        _dot.Width = active ? 7 : 4;
+        _dot.Background = active ? Brushes.White : new SolidColorBrush(Color.FromArgb(190, 255, 255, 255));
+    }
+}
