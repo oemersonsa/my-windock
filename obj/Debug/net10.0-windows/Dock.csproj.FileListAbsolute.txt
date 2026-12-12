@@ -21,3 +21,4 @@ C:\Users\elder\Documents\dock\obj\Debug\net10.0-windows\refint\Dock.dll
 C:\Users\elder\Documents\dock\obj\Debug\net10.0-windows\Dock.pdb
 C:\Users\elder\Documents\dock\obj\Debug\net10.0-windows\Dock.genruntimeconfig.cache
 C:\Users\elder\Documents\dock\obj\Debug\net10.0-windows\ref\Dock.dll
+C:\Users\elder\Documents\dock\obj\Debug\net10.0-windows\Dock.sourcelink.json

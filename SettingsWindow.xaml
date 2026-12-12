@@ -72,10 +72,10 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="Tamanho dos ícones" Style="{StaticResource SettingLabel}" />
-                    <TextBlock x:Name="IconValue" Grid.Column="1" Text="38 px" Style="{StaticResource SettingValue}" />
+                    <TextBlock x:Name="IconValue" Grid.Column="1" Text="42 px" Style="{StaticResource SettingValue}" />
                 </Grid>
                 <Slider x:Name="IconSlider"
-                        Minimum="24" Maximum="40" Value="38"
+                        Minimum="24" Maximum="56" Value="42"
                         Style="{StaticResource DockSlider}"
                         Margin="0,4,0,0" />
 

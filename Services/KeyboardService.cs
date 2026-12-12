@@ -66,22 +66,16 @@ public static class KeyboardService
 
             foreach (string klid in ReadPreloadLayouts())
             {
-                IntPtr hkl = IntPtr.Zero;
-                try
-                {
-                    hkl = LoadKeyboardLayout(klid, KLF_NOTELLSHELL);
-                }
-                catch
-                {
-                    // ignora layout problemático
-                }
+                int langId = int.TryParse(klid[^4..], NumberStyles.HexNumber, null, out int parsed)
+                    ? parsed
+                    : 0;
 
+                IntPtr hkl = TryLoadLayout(klid, langId);
                 if (hkl == IntPtr.Zero) continue;
                 if (result.Any(r => r.Hkl == hkl)) continue;
 
-                int langId = int.TryParse(klid[^4..], NumberStyles.HexNumber, null, out int parsed)
-                    ? parsed
-                    : (int)(hkl.ToInt64() & 0xFFFF);
+                if (langId == 0)
+                    langId = (int)(hkl.ToInt64() & 0xFFFF);
 
                 KeyboardInfo info = Describe(new IntPtr((long)(uint)langId));
                 string? layoutLabel = ReadLayoutText(klid);
@@ -107,6 +101,37 @@ public static class KeyboardService
             return result;
         }
     }
+
+    private static IntPtr TryLoadLayout(string klid, int langId)
+    {
+        IntPtr hkl = SafeLoad(klid);
+        if (MatchesLanguage(hkl, langId)) return hkl;
+
+        // Entradas substituídas ("d0010416") não carregam diretamente; o KLID
+        // efetivo é a variante "00010416".
+        if (klid.Length == 8 && klid.StartsWith("d0", StringComparison.OrdinalIgnoreCase))
+        {
+            hkl = SafeLoad("00" + klid[2..]);
+            if (MatchesLanguage(hkl, langId)) return hkl;
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private static IntPtr SafeLoad(string klid)
+    {
+        try
+        {
+            return LoadKeyboardLayout(klid, KLF_NOTELLSHELL);
+        }
+        catch
+        {
+            return IntPtr.Zero;
+        }
+    }
+
+    private static bool MatchesLanguage(IntPtr hkl, int langId) =>
+        hkl != IntPtr.Zero && (int)(hkl.ToInt64() & 0xFFFF) == langId;
 
     private static IEnumerable<string> ReadPreloadLayouts()
     {
@@ -134,6 +159,18 @@ public static class KeyboardService
     }
 
     private static string? ReadLayoutText(string klid)
+    {
+        string? text = ReadLayoutTextExact(klid);
+        if (text != null) return text;
+
+        // Layouts substituídos usam prefixo "d0" (ex.: d0010416 -> 00010416).
+        if (klid.Length == 8 && klid.StartsWith("d0", StringComparison.OrdinalIgnoreCase))
+            return ReadLayoutTextExact("00" + klid[2..]);
+
+        return null;
+    }
+
+    private static string? ReadLayoutTextExact(string klid)
     {
         try
         {

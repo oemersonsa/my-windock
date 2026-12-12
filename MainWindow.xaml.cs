@@ -27,15 +27,13 @@ public partial class MainWindow : Window
 
     private readonly List<IconSlot> _slots = new();
     private readonly List<IconSlot> _drawerSlots = new();
-    private readonly List<double> _slotVelocities = new();
     private readonly Dictionary<string, IconSlot> _slotsByKey = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DockItem> _items = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _runningOrder = new();
 
     private DispatcherTimer? _tickTimer;
-    private DispatcherTimer? _magnifyTimer;
     private DispatcherTimer? _refreshSoonTimer;
-    private DispatcherTimer? _drawerWatchTimer;
+    private DispatcherTimer? _popupWatchTimer;
     private bool _leftWasDown;
     private SettingsWindow? _settings;
 
@@ -47,15 +45,26 @@ public partial class MainWindow : Window
     private bool _taskbarHiddenByUs;
     private bool _refreshing;
     private string _signature = "";
+    private double _effectiveIconSize = 42;
+
+    // Magnificação: estado do ponteiro e molas por ícone.
+    private bool _pointerInsideDock;
+    private double _pointerX = -10000;
     private double _pointerTargetX = -10000;
-    private double _pointerSmoothX = -10000;
-    private bool _pointerInside;
-    private long _lastMagnifyTicks;
-    private double _effectiveIconSize = 38;
-    private IconSlot? _raisedSlot;
+    private long _lastMagnifyFrameTicks;
+    private bool _magnifyRendering;
+    private double[] _magnifyScales = Array.Empty<double>();
+    private double[] _magnifyVelocities = Array.Empty<double>();
+    private double[] _magnifyCenters = Array.Empty<double>();
+    private double[] _magnifyHalves = Array.Empty<double>();
+    private double _magnifyRowWidth;
+    private double _magnifyEdge;
+    private IconSlot? _magnifyRaisedSlot;
+
     private int _systemTickCounter;
     private bool _suppressClick;
     private int _hiddenCount;
+    private ContextMenu? _openMenu;
     private WlanService.WifiState _wifi;
     private bool _wifiChecked;
     private bool _muted;
@@ -75,8 +84,6 @@ public partial class MainWindow : Window
 
         StartSlot.MouseEnter += (_, _) => AnimateStart(1.09);
         StartSlot.MouseLeave += (_, _) => AnimateStart(1.0);
-        DockChrome.MouseMove += DockChrome_MouseMove;
-        DockChrome.MouseLeave += DockChrome_MouseLeave;
         VolumeSlider.ValueChanged += VolumeSlider_ValueChanged;
 
         ApplyChrome();
@@ -99,12 +106,6 @@ public partial class MainWindow : Window
         _tickTimer.Tick += (_, _) => OnTick();
         _tickTimer.Start();
 
-        _magnifyTimer = new DispatcherTimer(DispatcherPriority.Render)
-        {
-            Interval = TimeSpan.FromMilliseconds(16)
-        };
-        _magnifyTimer.Tick += (_, _) => UpdateMagnification();
-
         _refreshSoonTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         _refreshSoonTimer.Tick += (_, _) =>
         {
@@ -113,11 +114,11 @@ public partial class MainWindow : Window
         };
 
         // Fecha a gaveta quando o usuário clica fora dela e fora do dock.
-        _drawerWatchTimer = new DispatcherTimer(DispatcherPriority.Input)
+        _popupWatchTimer = new DispatcherTimer(DispatcherPriority.Input)
         {
             Interval = TimeSpan.FromMilliseconds(55)
         };
-        _drawerWatchTimer.Tick += (_, _) => WatchDrawerClicks();
+        _popupWatchTimer.Tick += (_, _) => WatchPopupClicks();
     }
 
     private void Window_SourceInitialized(object? sender, EventArgs e)
@@ -144,10 +145,10 @@ public partial class MainWindow : Window
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         _closing = true;
+        StopMagnificationLoop();
         _tickTimer?.Stop();
-        _magnifyTimer?.Stop();
         _refreshSoonTimer?.Stop();
-        _drawerWatchTimer?.Stop();
+        _popupWatchTimer?.Stop();
         _config.Save();
 
         if (_settings != null)
@@ -196,18 +197,20 @@ public partial class MainWindow : Window
         _config.Normalize();
 
         double height = _config.Height;
-        _effectiveIconSize = Math.Clamp(_config.IconSize, 20, Math.Max(20, height - 16));
+        _effectiveIconSize = Math.Clamp(_config.IconSize, 20, Math.Max(20, height - 6));
 
         // Espaço transparente acima do dock para o ícone ampliado não ser cortado.
-        double headroom = Math.Max(18, Math.Ceiling(_effectiveIconSize * 0.45));
+        double grow = Math.Ceiling(_effectiveIconSize * (_config.Magnification.MaxScale - 1.0));
+        double headroom = Math.Max(18, grow + 10);
         Height = height + headroom;
-        DockChrome.Height = height;
-        DockChrome.CornerRadius = new CornerRadius(Math.Min(18, height / 3.2));
+        DockChrome.Height = height + headroom;
+        DockBar.Height = height;
+        DockBar.CornerRadius = new CornerRadius(Math.Min(18, height / 3.2));
         StartSlot.Height = Math.Min(46, height - 6);
 
         Color tint = ParseColor(_config.TintColor, Color.FromRgb(28, 28, 31));
         byte alpha = (byte)Math.Round(Math.Clamp(_config.BackgroundOpacity, 0, 1) * 255);
-        DockChrome.Background = new SolidColorBrush(Color.FromArgb(alpha, tint.R, tint.G, tint.B));
+        DockBar.Background = new SolidColorBrush(Color.FromArgb(alpha, tint.R, tint.G, tint.B));
     }
 
     public void ApplyConfig()
@@ -334,8 +337,7 @@ public partial class MainWindow : Window
         UpdateWorkArea();
         UpdateSystemIcons(refreshWifi: _systemTickCounter % 4 == 0);
 
-        if (!_pointerInside)
-            Reposition();
+        Reposition();
     }
 
     private bool _updatingVolume;
@@ -554,8 +556,6 @@ public partial class MainWindow : Window
 
             if (force || signature != _signature)
             {
-                AppConfig.Log("Itens: " + string.Join(", ",
-                    items.Concat(hiddenItems).Select(i => i.Name + (i.IsHidden ? " [gaveta]" : ""))));
                 RebuildSlots(items);
                 RebuildDrawer(hiddenItems);
                 _signature = signature;
@@ -651,16 +651,29 @@ public partial class MainWindow : Window
 
     private void RebuildSlots(List<DockItem> items)
     {
+        StopMagnificationLoop();
+        _pointerInsideDock = false;
+        _magnifyRaisedSlot = null;
+
         AppsRow.Children.Clear();
         _slots.Clear();
         _slotsByKey.Clear();
-        _slotVelocities.Clear();
-        _raisedSlot = null;
 
         double slotWidth = _effectiveIconSize + 14;
         double slotHeight = _effectiveIconSize + 8;
         double x = 0;
 
+        int count = items.Count;
+        _magnifyScales = new double[count];
+        _magnifyVelocities = new double[count];
+        _magnifyCenters = new double[count];
+        _magnifyHalves = new double[count];
+        _magnifyRowWidth = count * slotWidth;
+        _magnifyEdge = (slotWidth - _effectiveIconSize) / 2.0;
+
+        double tooltipLift = Math.Ceiling(_effectiveIconSize * (_config.Magnification.MaxScale - 1.0)) + 10;
+
+        int index = 0;
         foreach (DockItem item in items)
         {
             item.Icon ??= _iconService.GetIcon(item.IconPath, item.Aumid, item.IconWindow);
@@ -673,13 +686,19 @@ public partial class MainWindow : Window
 
             slot.SetIcon(item.Icon);
             slot.SetState(item.IsRunning, item.IsActive);
+            ToolTipService.SetVerticalOffset(slot, -tooltipLift);
             WireSlot(slot, hideWhenDragged: true);
 
             AppsRow.Children.Add(slot);
             _slots.Add(slot);
-            _slotVelocities.Add(0);
             _slotsByKey[item.Key] = slot;
+
+            _magnifyCenters[index] = slot.BaseCenter;
+            _magnifyHalves[index] = _effectiveIconSize / 2.0;
+            _magnifyScales[index] = 1.0;
+
             x += slotWidth;
+            index++;
         }
     }
 
@@ -1031,7 +1050,7 @@ public partial class MainWindow : Window
             menu.Items.Add(pin);
         }
 
-        menu.IsOpen = true;
+        OpenMenu(menu);
     }
 
     private static string Escape(string value) => value.Replace("_", "__");
@@ -1263,7 +1282,7 @@ public partial class MainWindow : Window
             IsEnabled = false
         });
 
-        menu.IsOpen = true;
+        OpenMenu(menu);
     }
 
     private void DrawerToggle_Click(object sender, MouseButtonEventArgs e)
@@ -1281,12 +1300,12 @@ public partial class MainWindow : Window
 
     private void OpenDrawer()
     {
-        AppConfig.Log("Gaveta: abrindo");
+        CloseMenu();
         _leftWasDown = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
         DrawerPopup.HorizontalOffset = 0;
         DrawerPopup.IsOpen = true;
         CenterDrawer();
-        _drawerWatchTimer?.Start();
+        _popupWatchTimer?.Start();
 
         Dispatcher.BeginInvoke(() =>
         {
@@ -1297,7 +1316,7 @@ public partial class MainWindow : Window
     private void CenterDrawer()
     {
         DrawerPanel.UpdateLayout();
-        double offset = (DockChrome.ActualWidth - DrawerPanel.ActualWidth) / 2.0;
+        double offset = (DockBar.ActualWidth - DrawerPanel.ActualWidth) / 2.0;
         DrawerPopup.HorizontalOffset = Math.Max(0, offset);
     }
 
@@ -1305,26 +1324,69 @@ public partial class MainWindow : Window
     {
         if (DrawerPopup.IsOpen)
         {
-            AppConfig.Log("Gaveta: fechando");
             DrawerPopup.IsOpen = false;
         }
 
-        _drawerWatchTimer?.Stop();
+        if (_openMenu == null) _popupWatchTimer?.Stop();
     }
 
-    private void WatchDrawerClicks()
+    private void OpenMenu(ContextMenu menu)
+    {
+        if (_openMenu is { IsOpen: true } previous && !ReferenceEquals(previous, menu))
+            previous.IsOpen = false;
+
+        _openMenu = menu;
+
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_openMenu, menu)) _openMenu = null;
+            if (!DrawerPopup.IsOpen && _openMenu == null) _popupWatchTimer?.Stop();
+        };
+
+        menu.IsOpen = true;
+        _popupWatchTimer?.Start();
+    }
+
+    private void CloseMenu()
+    {
+        ContextMenu? menu = _openMenu;
+        _openMenu = null;
+        if (menu is { IsOpen: true }) menu.IsOpen = false;
+    }
+
+    private void WatchPopupClicks()
     {
         bool down = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
 
         if (down && !_leftWasDown)
         {
+            bool overMenu = IsCursorOverMenu();
+            bool overDock = IsCursorOver(DockBar);
+            bool overDrawer = DrawerPopup.IsOpen && IsCursorOver(DrawerPanel);
+
+            if (!overMenu) CloseMenu();
+
             // Clique sobre o dock é mantido para permitir arrastar um ícone
             // para dentro da gaveta; clique em qualquer outro lugar fecha.
-            if (!IsCursorOver(DockChrome) && !IsCursorOver(DrawerPanel))
-                CloseDrawer();
+            if (!overDock && !overDrawer) CloseDrawer();
         }
 
         _leftWasDown = down;
+
+        if (!DrawerPopup.IsOpen && _openMenu == null)
+            _popupWatchTimer?.Stop();
+    }
+
+    private bool IsCursorOverMenu()
+    {
+        ContextMenu? menu = _openMenu;
+        if (menu == null || !menu.IsOpen || menu.ActualWidth <= 0 || menu.ActualHeight <= 0)
+            return false;
+
+        if (!Native.GetCursorPos(out Native.POINT point)) return false;
+
+        Point origin = menu.PointToScreen(new Point(0, 0));
+        return new Rect(origin, menu.RenderSize).Contains(point.X, point.Y);
     }
 
     private static bool IsCursorOver(FrameworkElement element)
@@ -1381,130 +1443,213 @@ public partial class MainWindow : Window
 
     private void DockChrome_MouseMove(object sender, MouseEventArgs e)
     {
-        if (_magnifyTimer == null) return;
+        if (_slots.Count == 0 || _magnifyScales.Length != _slots.Count) return;
 
         Point point = e.GetPosition(AppsRow);
+        bool inside = point.X >= 0 && point.X <= _magnifyRowWidth;
 
-        if (!_pointerInside)
+        if (inside)
         {
-            _pointerSmoothX = point.X;
-            _lastMagnifyTicks = Environment.TickCount64;
+            if (!_pointerInsideDock)
+            {
+                _pointerX = point.X;
+                _pointerTargetX = point.X;
+                _lastMagnifyFrameTicks = 0;
+            }
+
+            _pointerTargetX = point.X;
+            _pointerInsideDock = true;
+        }
+        else
+        {
+            _pointerInsideDock = false;
         }
 
-        _pointerTargetX = point.X;
-        _pointerInside = true;
-
-        if (!_magnifyTimer.IsEnabled)
-            _magnifyTimer.Start();
+        StartMagnificationLoop();
     }
 
     private void DockChrome_MouseLeave(object sender, MouseEventArgs e)
     {
-        _pointerInside = false;
+        _pointerInsideDock = false;
+        StartMagnificationLoop();
     }
 
-    private void UpdateMagnification()
+    private void StartMagnificationLoop()
     {
-        if (_magnifyTimer == null) return;
+        if (_magnifyRendering || _slots.Count == 0) return;
 
-        if (_slots.Count == 0 || _slotVelocities.Count != _slots.Count)
+        _lastMagnifyFrameTicks = 0;
+        _magnifyRendering = true;
+        CompositionTarget.Rendering += OnMagnificationFrame;
+    }
+
+    private void StopMagnificationLoop()
+    {
+        if (!_magnifyRendering) return;
+
+        _magnifyRendering = false;
+        CompositionTarget.Rendering -= OnMagnificationFrame;
+    }
+
+    private void OnMagnificationFrame(object? sender, EventArgs e)
+    {
+        if (!_magnifyRendering) return;
+
+        int count = _slots.Count;
+        if (count == 0 || _magnifyScales.Length != count)
         {
-            _magnifyTimer.Stop();
+            StopMagnificationLoop();
             return;
         }
 
+        MagnificationOptions options = _config.Magnification;
+
         long now = Environment.TickCount64;
-        double dt = _lastMagnifyTicks == 0
+        double dt = _lastMagnifyFrameTicks == 0
             ? 1.0 / 60.0
-            : Math.Clamp((now - _lastMagnifyTicks) / 1000.0, 0.001, 0.05);
-        _lastMagnifyTicks = now;
+            : (now - _lastMagnifyFrameTicks) / 1000.0;
+        _lastMagnifyFrameTicks = now;
+        dt = Math.Clamp(dt, 0.001, 0.05);
 
-        // Suaviza a posição do ponteiro para evitar tremores entre eventos do mouse.
-        _pointerSmoothX += (_pointerTargetX - _pointerSmoothX) * (1.0 - Math.Exp(-dt * 26.0));
-        double pointer = _pointerSmoothX;
+        if (_pointerInsideDock)
+            _pointerX += (_pointerTargetX - _pointerX) * (1.0 - Math.Exp(-dt * options.PointerSmoothing));
 
-        const double amplitude = 0.30;
-        double radius = Math.Max(72.0, _effectiveIconSize * 2.5);
+        double maxScale = options.MaxScale;
+        double radius = options.InfluenceRadius;
+        double pointer = _pointerX;
+
         bool moving = false;
-        IconSlot? nearest = null;
+        int nearestIndex = -1;
         double nearestDistance = double.MaxValue;
 
-        // Integra em passos pequenos para a mola ficar estável.
-        int steps = Math.Max(1, (int)Math.Ceiling(dt / 0.008));
-        double h = dt / steps;
-
-        for (int i = 0; i < _slots.Count; i++)
+        for (int i = 0; i < count; i++)
         {
             IconSlot slot = _slots[i];
             double target = 1.0;
 
-            if (_pointerInside)
+            if (_pointerInsideDock)
             {
-                double distance = Math.Abs(pointer - slot.BaseCenter);
+                double distance = Math.Abs(pointer - _magnifyCenters[i]);
                 if (distance < nearestDistance)
                 {
                     nearestDistance = distance;
-                    nearest = slot;
+                    nearestIndex = i;
                 }
 
-                double t = Math.Clamp(1.0 - distance / radius, 0.0, 1.0);
-                double falloff = t * t * (3.0 - 2.0 * t);
-                target = 1.0 + amplitude * falloff;
+                if (distance < radius)
+                {
+                    // Cosseno: 1 no centro do ícone e 0 na borda do raio de influência.
+                    double t = distance / radius;
+                    double falloff = 0.5 * (1.0 + Math.Cos(Math.PI * t));
+                    target = 1.0 + (maxScale - 1.0) * falloff;
+                }
             }
 
-            double scale = slot.ScaleTransform.ScaleX;
-            double velocity = _slotVelocities[i];
+            double scale = _magnifyScales[i];
+            double velocity = _magnifyVelocities[i];
 
+            // Mola semi-implícita em passos pequenos, estável em qualquer taxa de quadros.
+            int steps = Math.Max(1, (int)Math.Ceiling(dt / 0.004));
+            double h = dt / steps;
             for (int step = 0; step < steps; step++)
             {
-                double accel = (target - scale) * 460.0 - velocity * 33.0;
-                velocity += accel * h;
+                double acceleration = (target - scale) * options.SpringStiffness - velocity * options.SpringDamping;
+                velocity += acceleration * h;
                 scale += velocity * h;
-
-                if (scale < 1.0)
-                {
-                    scale = 1.0;
-                    if (velocity < 0) velocity = 0;
-                }
-                else if (scale > 1.0 + amplitude + 0.02)
-                {
-                    scale = 1.0 + amplitude + 0.02;
-                    velocity = 0;
-                }
             }
 
-            if (Math.Abs(scale - target) < 0.0004 && Math.Abs(velocity) < 0.004)
+            if (scale < 1.0)
+            {
+                scale = 1.0;
+                if (velocity < 0) velocity = 0;
+            }
+            else if (scale > maxScale + 0.02)
+            {
+                scale = maxScale + 0.02;
+                if (velocity > 0) velocity = 0;
+            }
+
+            if (Math.Abs(scale - target) < 0.0005 && Math.Abs(velocity) < 0.005)
             {
                 scale = target;
                 velocity = 0;
             }
 
-            if (Math.Abs(slot.ScaleTransform.ScaleX - scale) > 0.0001)
+            if (Math.Abs(scale - _magnifyScales[i]) > 0.0001)
             {
+                _magnifyScales[i] = scale;
                 slot.ScaleTransform.ScaleX = scale;
                 slot.ScaleTransform.ScaleY = scale;
             }
 
-            double shift = Math.Sign(slot.BaseCenter - pointer) * (scale - 1.0) * slot.Width * 0.6;
-            if (Math.Abs(slot.TranslateTransform.X - shift) > 0.05)
-                slot.TranslateTransform.X = shift;
+            _magnifyVelocities[i] = velocity;
 
-            _slotVelocities[i] = velocity;
-
-            if (Math.Abs(scale - 1.0) > 0.001 || Math.Abs(velocity) > 0.01)
+            if (Math.Abs(scale - target) > 0.0005 || Math.Abs(velocity) > 0.005)
                 moving = true;
         }
 
-        // O ícone sob o cursor fica por cima dos vizinhos.
-        if (nearest != _raisedSlot)
+        // Redistribuição horizontal: a fileira mantém a largura original,
+        // os ícones crescem e os espaços diminuem, sem sobreposição.
+        double iconsWidth = 0;
+        for (int i = 0; i < count; i++)
+            iconsWidth += _magnifyHalves[i] * 2.0 * _magnifyScales[i];
+
+        double gap = count > 1
+            ? (_magnifyRowWidth - 2.0 * _magnifyEdge - iconsWidth) / (count - 1)
+            : 0;
+        if (gap < options.Gap) gap = options.Gap;
+
+        double totalWidth = iconsWidth + gap * (count - 1);
+        double cursor = (_magnifyRowWidth - totalWidth) / 2.0;
+
+        for (int i = 0; i < count; i++)
         {
-            if (_raisedSlot != null) Panel.SetZIndex(_raisedSlot, 0);
-            if (nearest != null) Panel.SetZIndex(nearest, 10);
-            _raisedSlot = nearest;
+            double width = _magnifyHalves[i] * 2.0 * _magnifyScales[i];
+            double center = cursor + width / 2.0;
+            cursor += width + gap;
+
+            double shift = center - _magnifyCenters[i];
+
+            TranslateTransform translate = _slots[i].TranslateTransform;
+            if (Math.Abs(translate.X - shift) > 0.01)
+                translate.X = shift;
         }
 
-        if (!moving && !_pointerInside)
-            _magnifyTimer.Stop();
+        // O ícone sob o cursor fica na frente dos vizinhos.
+        IconSlot? raised = _pointerInsideDock && nearestIndex >= 0 ? _slots[nearestIndex] : null;
+        if (!ReferenceEquals(raised, _magnifyRaisedSlot))
+        {
+            if (_magnifyRaisedSlot != null)
+                Panel.SetZIndex(_magnifyRaisedSlot, 0);
+            if (raised != null)
+                Panel.SetZIndex(raised, 10);
+            _magnifyRaisedSlot = raised;
+        }
+
+        bool pointerSettled = !_pointerInsideDock ||
+            Math.Abs(_pointerX - _pointerTargetX) < 0.05;
+
+        if (moving || !pointerSettled) return;
+
+        if (!_pointerInsideDock)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                _magnifyScales[i] = 1.0;
+                _magnifyVelocities[i] = 0;
+                _slots[i].ScaleTransform.ScaleX = 1.0;
+                _slots[i].ScaleTransform.ScaleY = 1.0;
+                _slots[i].TranslateTransform.X = 0;
+            }
+
+            if (_magnifyRaisedSlot != null)
+            {
+                Panel.SetZIndex(_magnifyRaisedSlot, 0);
+                _magnifyRaisedSlot = null;
+            }
+        }
+
+        StopMagnificationLoop();
     }
 
     // ------------------------------------------------------------------
@@ -1518,7 +1663,7 @@ public partial class MainWindow : Window
 
         var menu = new ContextMenu
         {
-            PlacementTarget = DockChrome,
+            PlacementTarget = DockBar,
             Placement = PlacementMode.Top,
             VerticalOffset = -6
         };
@@ -1580,7 +1725,7 @@ public partial class MainWindow : Window
         exit.Click += (_, _) => Close();
         menu.Items.Add(exit);
 
-        menu.IsOpen = true;
+        OpenMenu(menu);
     }
 
     private void OpenSettings()

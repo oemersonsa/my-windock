@@ -26,7 +26,7 @@
         DragOver="Window_DragOver">
 
     <Grid>
-        <Border x:Name="DockChrome"
+        <Border x:Name="DockBar"
                 Height="56"
                 VerticalAlignment="Bottom"
                 Margin="0,0,0,4"
@@ -35,26 +35,36 @@
                 BorderBrush="#2BFFFFFF"
                 BorderThickness="1"
                 SnapsToDevicePixels="True"
-                MouseRightButtonUp="DockChrome_MouseRightButtonUp">
+                MouseRightButtonUp="DockChrome_MouseRightButtonUp"
+                MouseMove="DockChrome_MouseMove"
+                MouseLeave="DockChrome_MouseLeave">
 
-            <Grid>
-                <Border CornerRadius="15"
-                        Margin="1"
-                        IsHitTestVisible="False">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#16FFFFFF" Offset="0" />
-                            <GradientStop Color="#05FFFFFF" Offset="0.45" />
-                            <GradientStop Color="#00000000" Offset="1" />
-                        </LinearGradientBrush>
-                    </Border.Background>
-                </Border>
+            <Border CornerRadius="15"
+                    Margin="1"
+                    IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#16FFFFFF" Offset="0" />
+                        <GradientStop Color="#05FFFFFF" Offset="0.45" />
+                        <GradientStop Color="#00000000" Offset="1" />
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+        </Border>
 
-                <Grid Margin="7,0,7,0">
-                    <StackPanel x:Name="DockRow"
-                                Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                Background="Transparent">
+        <!-- Camada de conteúdo com altura total da janela: os ícones ampliados
+             podem crescer acima da barra sem serem cortados. -->
+        <Grid x:Name="DockChrome"
+              VerticalAlignment="Stretch"
+              MouseRightButtonUp="DockChrome_MouseRightButtonUp"
+              MouseMove="DockChrome_MouseMove"
+              MouseLeave="DockChrome_MouseLeave">
+
+            <Grid Margin="7,0,7,3">
+                <StackPanel x:Name="DockRow"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Bottom"
+                            Background="Transparent">
 
                         <!-- Menu Iniciar -->
                         <Grid x:Name="StartSlot"
@@ -257,7 +267,6 @@
                     </StackPanel>
                 </Grid>
             </Grid>
-        </Border>
 
         <!-- Menu de volume -->
         <Popup x:Name="VolumePopup"

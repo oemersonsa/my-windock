@@ -9,7 +9,7 @@ public sealed class AppConfig
 {
     public double BackgroundOpacity { get; set; } = 0.58;
     public double Height { get; set; } = 56;
-    public double IconSize { get; set; } = 38;
+    public double IconSize { get; set; } = 42;
     public bool HideWindowsTaskbar { get; set; } = true;
     public bool AutoHideFullscreen { get; set; } = true;
 
@@ -20,6 +20,9 @@ public sealed class AppConfig
     public string TintColor { get; set; } = "#1C1C1F";
     public List<PinnedApp> Pinned { get; set; } = new();
     public bool Seeded { get; set; }
+
+    /// <summary>Efeito de magnificação ao passar o mouse sobre os ícones.</summary>
+    public MagnificationOptions Magnification { get; set; } = new();
 
     public static string Folder => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Dock");
@@ -79,6 +82,8 @@ public sealed class AppConfig
         Height = Math.Clamp(Height, 44, 80);
         IconSize = Math.Clamp(IconSize, 20, 56);
         if (string.IsNullOrWhiteSpace(TintColor)) TintColor = "#1C1C1F";
+        Magnification ??= new MagnificationOptions();
+        Magnification.Normalize();
     }
 
     public void Save()

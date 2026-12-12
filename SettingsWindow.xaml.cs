@@ -52,7 +52,7 @@ public partial class SettingsWindow : Window
         OpacitySlider.Value = Math.Round(_config.BackgroundOpacity * 100);
         HeightSlider.Value = Math.Clamp(_config.Height, HeightSlider.Minimum, HeightSlider.Maximum);
 
-        IconSlider.Maximum = Math.Max(24, Math.Round(HeightSlider.Value) - 16);
+        IconSlider.Maximum = Math.Max(24, Math.Min(56, Math.Round(HeightSlider.Value) - 6));
         IconSlider.Value = Math.Clamp(_config.IconSize, IconSlider.Minimum, IconSlider.Maximum);
 
         HideTaskbarCheck.IsChecked = _config.HideWindowsTaskbar;
@@ -71,7 +71,7 @@ public partial class SettingsWindow : Window
 
         OpacitySlider.Value = Math.Round(_config.BackgroundOpacity * 100);
         HeightSlider.Value = Math.Clamp(_config.Height, HeightSlider.Minimum, HeightSlider.Maximum);
-        IconSlider.Maximum = Math.Max(24, Math.Round(HeightSlider.Value) - 16);
+        IconSlider.Maximum = Math.Max(24, Math.Min(56, Math.Round(HeightSlider.Value) - 6));
         IconSlider.Value = Math.Clamp(_config.IconSize, IconSlider.Minimum, IconSlider.Maximum);
         HideTaskbarCheck.IsChecked = _config.HideWindowsTaskbar;
         AutoHideCheck.IsChecked = _config.AutoHideFullscreen;
@@ -124,7 +124,7 @@ public partial class SettingsWindow : Window
         _config.Height = Math.Round(e.NewValue);
 
         _loading = true;
-        IconSlider.Maximum = Math.Max(24, Math.Round(e.NewValue) - 16);
+        IconSlider.Maximum = Math.Max(24, Math.Min(56, Math.Round(e.NewValue) - 6));
         _loading = false;
 
         _config.IconSize = Math.Round(IconSlider.Value);
@@ -190,8 +190,8 @@ public partial class SettingsWindow : Window
 
         OpacitySlider.Value = 58;
         HeightSlider.Value = 56;
-        IconSlider.Maximum = 40;
-        IconSlider.Value = 38;
+        IconSlider.Maximum = 50;
+        IconSlider.Value = 42;
         HideTaskbarCheck.IsChecked = true;
         AutoHideCheck.IsChecked = true;
         DodgeCheck.IsChecked = true;
@@ -200,10 +200,11 @@ public partial class SettingsWindow : Window
 
         _config.BackgroundOpacity = 0.58;
         _config.Height = 56;
-        _config.IconSize = 38;
+        _config.IconSize = 42;
         _config.HideWindowsTaskbar = true;
         _config.AutoHideFullscreen = true;
         _config.DodgeWindows = true;
+        _config.Magnification = new MagnificationOptions();
 
         UpdateLabels();
         _config.Save();

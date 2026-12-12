@@ -8,15 +8,16 @@ Um dock no estilo do macOS para Windows 11, feito em WPF (.NET 10). Ele substitu
 
 - **Aparência de vidro**: fundo translúcido com transparência ajustável (10% a 100%), bordas suaves e brilho superior.
 - **Ícones nítidos**: extração em 256 px via `IShellItemImageFactory` e redução com `HighQuality`, sem serrilhado.
-- **Ampliação estilo macOS**: os ícones crescem e se afastam com mola suave e ponteiro filtrado, sem tremores.
+- **Magnificação estilo macOS**: ao passar o mouse, o ícone sob o cursor cresce até 1,65x e os vizinhos crescem proporcionalmente, com interpolação por cosseno, mola suave e origem no centro-inferior. A fileira se redistribui sem sobreposição e todos voltam ao tamanho normal quando o cursor sai.
+- **Toque de clique**: um salto curto e discreto confirma o clique, sem interferir na magnificação.
 - **Aplicativos fixados + janelas abertas**: os fixados aparecem primeiro, na ordem escolhida; os demais aplicativos entram automaticamente conforme são abertos.
 - **Navegadores com perfis separados**: cada janela do Chrome, Edge, Brave, Vivaldi e Opera vira um ícone próprio, com o título da janela no tooltip — perfis diferentes não são mais agrupados.
-- **Gaveta de ícones ocultos**: o botão de seta abre uma gaveta com os fixados que você escondeu. Arraste um ícone do dock para a gaveta para ocultá-lo e arraste-o de volta para mostrá-lo.
+- **Gaveta de ícones ocultos**: o botão de seta abre uma gaveta com os fixados que você escondeu; ao começar a arrastar um ícone, ela abre sozinha. Arraste um ícone do dock para a gaveta para ocultá-lo e arraste-o de volta para mostrá-lo.
 - **Menu Iniciar** integrado (clique no ícone de quadrados) e **menu de energia** (Win+X) com o botão direito.
 - **Área de sistema**: Wi-Fi com nome da rede e sinal, volume com controle deslizante, idioma do teclado, bateria com percentual e cor por estado, hora e data. Clique na hora abre as notificações/calendário; clique na bateria abre a economia de bateria.
-- **Menus do sistema**: clique no Wi-Fi abre as configurações rápidas (Win+A); clique no volume abre o controle de volume; clique no idioma alterna o teclado (Win+Espaço) e o botão direito lista os layouts.
+- **Menus do sistema**: clique no Wi-Fi abre as configurações rápidas (Win+A); clique no volume abre o controle de volume; clique no idioma alterna o teclado (Win+Espaço) e o botão direito lista os layouts instalados, diferenciando variantes como ABNT e ABNT2.
 - **Substitui a barra de tarefas**: oculta a barra do Windows (com restauração automática de segurança) ou convive com ela, se você preferir.
-- **Janelas acima do dock**: opcionalmente, janelas maximizadas param acima do dock, como acontecia com a barra de tarefas.
+- **Janelas acima do dock**: opcionalmente, janelas maximizadas param acima do dock, como acontecia com a barra de tarefas. Ao ativar a opção, maximize a janela de novo (Win+↑) para que ela se ajuste.
 - **Auto-ocultar em tela cheia**: o dock desaparece em jogos, vídeos e apresentações.
 - **Arrastar e soltar**: arraste um `.exe` ou `.lnk` para cima do dock para fixar; para a gaveta, para já entrar oculto.
 - **Configurações em português**, acessíveis pelo menu do dock.
@@ -87,7 +88,7 @@ Aberto pelo menu do dock (botão direito → **Configurações do Dock…**):
 
 - Transparência do fundo (10–100%)
 - Altura do dock (48–76 px)
-- Tamanho dos ícones (24 px até a altura − 16)
+- Tamanho dos ícones (24 px até a altura − 6; padrão 42 px)
 - Ocultar a barra de tarefas do Windows
 - Ocultar o dock em tela cheia
 - Janelas maximizadas acima do dock
@@ -95,6 +96,21 @@ Aberto pelo menu do dock (botão direito → **Configurações do Dock…**):
 - Importar fixados / restaurar padrão
 
 As mudanças são aplicadas na hora.
+
+### Magnificação
+
+Os parâmetros da magnificação ficam em `%APPDATA%\Dock\config.json`, no bloco `Magnification`. Edite o arquivo e reinicie o dock para aplicar:
+
+| Parâmetro | Padrão | Efeito |
+| --- | --- | --- |
+| `MaxScale` | `1.65` | Ampliação máxima do ícone sob o cursor. |
+| `InfluenceRadius` | `140` | Raio horizontal de influência, em DIPs. |
+| `SpringStiffness` | `420` | Rigidez da mola que anima o tamanho. |
+| `SpringDamping` | `34` | Amortecimento da mola (maior = retorno mais contido). |
+| `Gap` | `2` | Espaço mínimo entre ícones ampliados. |
+| `PointerSmoothing` | `26` | Suavização do ponteiro (maior = segue mais de perto). |
+
+O tamanho normal dos ícones é o mesmo da opção **Tamanho dos ícones** (padrão 42 px). Com a ampliação máxima padrão, o ícone chega a cerca de 69 px.
 
 ## Arquivos e dados
 
@@ -124,6 +140,7 @@ Se algo der errado e a barra continuar oculta, execute o Gerenciador de Tarefas 
 - Ocultar a barra do Windows é feito via API não oficial (`ShowWindow` em `Shell_TrayWnd`). Atualizações do Windows podem mudar esse comportamento.
 - O Wi-Fi usa a API WLAN; o nome da rede só aparece se a localização do Windows estiver permitida. Sem essa permissão, o ícone mostra apenas se há conexão.
 - O Menu Iniciar é aberto simulando a tecla Windows; o menu em si continua sendo o do Windows 11.
+- Janelas que já estavam maximizadas quando o dock iniciou só passam a respeitar o espaço reservado depois de serem maximizadas novamente (Win+↑).
 
 ## Estrutura do projeto
 
@@ -131,11 +148,11 @@ Se algo der errado e a barra continuar oculta, execute o Gerenciador de Tarefas 
 Dock.csproj              projeto WPF (.NET 10)
 app.manifest             DPI por monitor (PerMonitorV2)
 App.xaml / App.xaml.cs   inicialização, instância única e watchdog
-MainWindow.xaml(.cs)     dock: layout, ampliação, cliques, gaveta e popups
+MainWindow.xaml(.cs)     dock: layout, cliques, gaveta e popups
 SettingsWindow.xaml(.cs) janela de configurações
 Native.cs                interop Win32 (janelas, barra, área útil, bateria, teclado, tema)
-Controls/IconSlot.cs     controle de cada ícone (estado e transformações)
-Services/                configuração, atalhos, ícones, janelas, áudio, Wi-Fi, teclado, startup
+Controls/IconSlot.cs     controle de cada ícone (estado, salto e transformações)
+Services/                configuração, magnificação, atalhos, ícones, janelas, áudio, Wi-Fi, teclado, startup
 Themes/Controls.xaml     estilos escuros de menus, sliders, botões e toggles
 Models/DockModels.cs     modelos de dados
 ```

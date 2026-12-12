@@ -1,7 +1,9 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Dock.Models;
 
 namespace Dock.Controls;
@@ -13,16 +15,21 @@ public sealed class IconSlot : Grid
     public event EventHandler? RightClicked;
     public event EventHandler? MiddleClicked;
 
+    private readonly Grid _iconLayer;
     private readonly Image _image;
     private readonly Grid _fallback;
     private readonly Border _dot;
     private readonly ScaleTransform _scale = new(1, 1);
+    private readonly TranslateTransform _bounce = new(0, 0);
     private readonly TranslateTransform _translate = new(0, 0);
 
     public DockItem? Item { get; set; }
     public double BaseCenter { get; set; }
 
+    /// <summary>Escala aplicada somente ao ícone (o indicador de execução não escala).</summary>
     public ScaleTransform ScaleTransform => _scale;
+
+    /// <summary>Deslocamento horizontal do conjunto ícone + indicador.</summary>
     public TranslateTransform TranslateTransform => _translate;
 
     public IconSlot(string label, double slotWidth, double slotHeight, double iconSize)
@@ -32,19 +39,34 @@ public sealed class IconSlot : Grid
         Background = Brushes.Transparent;
         Cursor = Cursors.Hand;
         SnapsToDevicePixels = true;
-        RenderTransformOrigin = new Point(0.5, 1);
-        RenderTransform = new TransformGroup { Children = { _scale, _translate } };
-        ToolTip = label;
-        ToolTipService.SetInitialShowDelay(this, 380);
-        ToolTipService.SetShowDuration(this, 4000);
+        RenderTransform = _translate;
 
-        _fallback = new Grid
+        _iconLayer = new Grid
         {
             Width = iconSize,
             Height = iconSize,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 2, 0, 0),
+            IsHitTestVisible = false,
+            RenderTransformOrigin = new Point(0.5, 1)
+        };
+        _iconLayer.RenderTransform = new TransformGroup { Children = { _scale, _bounce } };
+        Children.Add(_iconLayer);
+
+        ToolTip = label;
+        ToolTipService.SetInitialShowDelay(this, 380);
+        ToolTipService.SetShowDuration(this, 4000);
+        ToolTipService.SetPlacement(this, PlacementMode.Top);
+        ToolTipService.SetVerticalOffset(this, -6);
+        ToolTipService.SetHorizontalOffset(this, 0);
+
+        _fallback = new Grid
+        {
+            Width = iconSize,
+            Height = iconSize,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false
         };
         _fallback.Children.Add(new Border
@@ -63,7 +85,7 @@ public sealed class IconSlot : Grid
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         });
-        Children.Add(_fallback);
+        _iconLayer.Children.Add(_fallback);
 
         _image = new Image
         {
@@ -71,14 +93,13 @@ public sealed class IconSlot : Grid
             Height = iconSize,
             Stretch = Stretch.Uniform,
             HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 2, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
             SnapsToDevicePixels = true,
             Visibility = Visibility.Collapsed
         };
         RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.HighQuality);
         RenderOptions.SetEdgeMode(_image, EdgeMode.Unspecified);
-        Children.Add(_image);
+        _iconLayer.Children.Add(_image);
 
         _dot = new Border
         {
@@ -97,6 +118,7 @@ public sealed class IconSlot : Grid
         MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
+            Bounce();
             Clicked?.Invoke(this, EventArgs.Empty);
         };
         MouseRightButtonUp += (_, e) =>
@@ -137,5 +159,18 @@ public sealed class IconSlot : Grid
         _dot.Opacity = running ? 1 : 0;
         _dot.Width = active ? 7 : 4;
         _dot.Background = active ? Brushes.White : new SolidColorBrush(Color.FromArgb(190, 255, 255, 255));
+    }
+
+    /// <summary>Pequeno salto ao clicar, sem interferir na mola de magnificação.</summary>
+    private void Bounce()
+    {
+        _bounce.BeginAnimation(TranslateTransform.YProperty, null);
+        var animation = new DoubleAnimation(0, -5, TimeSpan.FromMilliseconds(75))
+        {
+            AutoReverse = true,
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        _bounce.BeginAnimation(TranslateTransform.YProperty, animation);
     }
 }

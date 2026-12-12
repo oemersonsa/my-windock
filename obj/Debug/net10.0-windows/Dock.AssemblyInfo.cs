@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyDescriptionAttribute("Dock estilo macOS para Windows")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("0.1.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("0.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("0.1.0+4a401be6f4bd2ea44cd95c21bbb8003a20c474c0")]
 [assembly: System.Reflection.AssemblyProductAttribute("Dock")]
 [assembly: System.Reflection.AssemblyTitleAttribute("Dock")]
 [assembly: System.Reflection.AssemblyVersionAttribute("0.1.0.0")]
