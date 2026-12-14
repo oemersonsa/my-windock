@@ -1,10 +1,11 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32;
 
 namespace Dock;
 
 /// <summary>Interoperabilidade Win32 usada pelo dock.</summary>
-internal static class Native
+public static class Native
 {
     public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
@@ -373,13 +374,42 @@ internal static class Native
     // ---------------------------------------------------------------------
 
     public readonly record struct BatteryInfo(
-        bool Available, int Percent, bool Charging, bool OnAc, bool Full, bool Unknown);
+        bool Available, int Percent, bool Charging, bool OnAc, bool Full, bool Unknown, bool IsSaver);
+
+    // Overlay de energia "Better Battery" (ded574b5-…) aplicado ao esquema
+    // ativo em corrente contínua (DC) quando a economia de energia está ligada.
+    private const string BatterySaverOverlayScheme = "ded574b5-45a0-4f42-8737-46345c09c238";
+    private static bool _saverCached;
+    private static long _saverCheckedAt;
+
+    /// <summary>Indica se a economia de energia está ativa (cache de 15s).</summary>
+    private static bool IsBatterySaverActive()
+    {
+        long now = Environment.TickCount64;
+        if (now - _saverCheckedAt < 15_000) return _saverCached;
+        _saverCheckedAt = now;
+
+        try
+        {
+            using RegistryKey? key = Registry.LocalMachine.OpenSubKey(
+                @"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes");
+            string? overlay = key?.GetValue("ActiveOverlayDcPowerScheme") as string;
+            _saverCached = string.Equals(overlay?.Trim('{', '}'), BatterySaverOverlayScheme,
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            _saverCached = false;
+        }
+
+        return _saverCached;
+    }
 
     public static BatteryInfo GetBattery()
     {
         var status = new SYSTEM_POWER_STATUS();
         if (!GetSystemPowerStatus(ref status))
-            return new BatteryInfo(false, 0, false, false, false, true);
+            return new BatteryInfo(false, 0, false, false, false, true, false);
 
         // BatteryFlag 128 = computador sem bateria; 255 = estado desconhecido.
         bool noBattery = status.BatteryFlag == 128;
@@ -390,8 +420,9 @@ internal static class Native
         bool onAc = status.ACLineStatus == 1;
         int percent = status.BatteryLifePercent == 255 ? 0 : status.BatteryLifePercent;
         bool full = onAc && !charging && !unknown && percent >= 100;
+        bool saver = available && !unknown && !onAc && IsBatterySaverActive();
 
-        return new BatteryInfo(available, percent, charging, onAc, full, unknown);
+        return new BatteryInfo(available, percent, charging, onAc, full, unknown, saver);
     }
 
     // ---------------------------------------------------------------------

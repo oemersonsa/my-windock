@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly IconService _iconService = new();
     private readonly AudioService _audio = new();
     private readonly WlanService _wlan = new();
+    private readonly SystemTrayViewModel _systemTrayVm = new();
 
     private readonly List<IconSlot> _slots = new();
     private readonly Dictionary<string, IconSlot> _slotsByKey = new(StringComparer.OrdinalIgnoreCase);
@@ -80,6 +81,16 @@ public partial class MainWindow : Window
         StartSlot.MouseEnter += (_, _) => AnimateStart(1.09);
         StartSlot.MouseLeave += (_, _) => AnimateStart(1.0);
         VolumeSlider.ValueChanged += VolumeSlider_ValueChanged;
+
+        // Área de sistema: o controle apenas exibe o ViewModel e repassa os
+        // cliques aos handlers existentes desta janela.
+        SystemTrayControl.ViewModel = _systemTrayVm;
+        SystemTrayControl.WifiClicked += Wifi_Click;
+        SystemTrayControl.PillClicked += Wifi_Click;
+        SystemTrayControl.VolumeClicked += Volume_Click;
+        SystemTrayControl.BatteryClicked += Battery_Click;
+        SystemTrayControl.ClockClicked += Clock_Click;
+        VolumePopup.PlacementTarget = SystemTrayControl.VolumeHitElement;
 
         ApplyChrome();
         RefreshApps(force: true);
@@ -349,17 +360,14 @@ public partial class MainWindow : Window
 
     private void UpdateSystemIcons(bool refreshWifi)
     {
-        // Volume
-        if (_audio.IsAvailable)
+        // Volume: o ViewModel escolhe o glifo; o popup de volume continua
+        // sendo o desta janela (slider + silenciar).
+        bool volumeAvailable = _audio.IsAvailable;
+        if (volumeAvailable)
         {
             (int percent, bool muted) = _audio.GetState();
             _volumePercent = percent;
             _muted = muted;
-
-            VolumeWaves.Visibility = muted || percent == 0 ? Visibility.Collapsed : Visibility.Visible;
-            VolumeBlock.ToolTip = muted
-                ? $"Volume: mudo ({percent}%) — clique para ajustar"
-                : $"Volume: {percent}% — clique para ajustar";
 
             if (!VolumePopup.IsOpen)
             {
@@ -370,99 +378,23 @@ public partial class MainWindow : Window
                 MuteButton.Content = muted ? "Ativar som" : "Silenciar";
             }
         }
-        else
-        {
-            VolumeBlock.Visibility = Visibility.Collapsed;
-        }
 
-        // Idioma / teclado
-        KeyboardService.KeyboardInfo keyboard = KeyboardService.GetCurrent();
-        LanguageText.Text = keyboard.Code;
-        LanguageBlock.ToolTip = $"{keyboard.DisplayName} — clique para alternar (Win+Espaço)";
+        _systemTrayVm.SetVolume(_volumePercent, _muted, volumeAvailable);
 
-        // Wi-Fi
+        // Wi-Fi / Ethernet
         if (refreshWifi || !_wifiChecked)
         {
             _wifi = _wlan.GetState();
             _wifiChecked = true;
         }
 
-        WifiBlock.Visibility = _wifi.HasWifi ? Visibility.Visible : Visibility.Collapsed;
-        if (_wifi.HasWifi)
-        {
-            WifiIcon.Opacity = _wifi.Connected ? 1.0 : 0.45;
-
-            if (!_wifi.Connected)
-                WifiBlock.ToolTip = "Wi-Fi desconectado — clique para abrir as redes";
-            else if (_wifi.SignalPercent >= 0)
-                WifiBlock.ToolTip = string.IsNullOrWhiteSpace(_wifi.Ssid)
-                    ? $"Wi-Fi conectado ({_wifi.SignalPercent}%) — clique para abrir as redes"
-                    : $"Wi-Fi: {_wifi.Ssid} ({_wifi.SignalPercent}%) — clique para abrir as redes";
-            else
-                WifiBlock.ToolTip = string.IsNullOrWhiteSpace(_wifi.Ssid)
-                    ? "Wi-Fi conectado — clique para abrir as redes"
-                    : $"Wi-Fi: {_wifi.Ssid} — clique para abrir as redes";
-        }
+        _systemTrayVm.SetWifi(_wifi);
     }
 
     private void UpdateClockAndBattery()
     {
-        DateTime now = DateTime.Now;
-        ClockText.Text = now.ToString("HH:mm", CultureInfo.CurrentCulture);
-
-        string date = now.ToString("ddd, dd/MM", CultureInfo.CurrentCulture).Replace(".", string.Empty);
-        DateText.Text = date;
-        ClockBlock.ToolTip = now.ToString("dddd, d 'de' MMMM 'de' yyyy", CultureInfo.CurrentCulture);
-
-        Native.BatteryInfo battery = Native.GetBattery();
-        if (!battery.Available)
-        {
-            BatteryBlock.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        BatteryBlock.Visibility = Visibility.Visible;
-
-        bool unknown = battery.Unknown;
-        bool full = battery.Full;
-        bool charging = battery.Charging;
-        bool onAc = battery.OnAc && !charging && !full;
-
-        BatteryBoltBadge.Visibility = charging ? Visibility.Visible : Visibility.Collapsed;
-        BatteryAcBadge.Visibility = onAc ? Visibility.Visible : Visibility.Collapsed;
-        BatteryUnknownText.Visibility = unknown ? Visibility.Visible : Visibility.Collapsed;
-        BatteryFill.Visibility = unknown ? Visibility.Collapsed : Visibility.Visible;
-
-        Color fillColor = charging || full
-            ? Color.FromRgb(0x8C, 0xE3, 0x6F)
-            : unknown
-                ? Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)
-                : battery.Percent <= 10
-                    ? Color.FromRgb(0xFF, 0x6B, 0x6B)
-                    : battery.Percent <= 20
-                        ? Color.FromRgb(0xFF, 0xB4, 0x54)
-                        : Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF);
-
-        BatteryBody.BorderBrush = new SolidColorBrush(
-            unknown ? Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xD9, 0xFF, 0xFF, 0xFF));
-
-        BatteryFill.Background = new SolidColorBrush(fillColor);
-        // 16.6 = largura interna do corpo (23 - borda 2×1.1 - padding 2×1.6).
-        BatteryFill.Width = full
-            ? 16.6
-            : Math.Max(1.4, 16.6 * Math.Clamp(battery.Percent, 3, 100) / 100.0);
-
-        BatteryBlock.ToolTip = unknown
-            ? "Bateria: estado desconhecido"
-            : charging
-                ? "Bateria: carregando"
-                : full
-                    ? "Bateria: cheia (na tomada)"
-                    : onAc
-                        ? "Bateria: na tomada, sem carregar"
-                        : battery.Percent <= 20
-                            ? "Bateria: descarregando (nível baixo)"
-                            : "Bateria: descarregando";
+        _systemTrayVm.SetClock(DateTime.Now);
+        _systemTrayVm.SetBattery(Native.GetBattery());
     }
 
     private void UpdateFullscreenVisibility()
@@ -1250,13 +1182,13 @@ public partial class MainWindow : Window
         Native.OpenPowerUserMenu();
     }
 
-    private void Clock_Click(object sender, MouseButtonEventArgs e)
+    private void Clock_Click(object? sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
         Native.OpenNotificationCenter();
     }
 
-    private void Battery_Click(object sender, MouseButtonEventArgs e)
+    private void Battery_Click(object? sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
         try
@@ -1280,16 +1212,16 @@ public partial class MainWindow : Window
     }
 
     // ------------------------------------------------------------------
-    // Rede, volume e idioma
+    // Rede e volume
     // ------------------------------------------------------------------
 
-    private void Wifi_Click(object sender, MouseButtonEventArgs e)
+    private void Wifi_Click(object? sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
         Native.OpenQuickSettings();
     }
 
-    private void Volume_Click(object sender, MouseButtonEventArgs e)
+    private void Volume_Click(object? sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
 
@@ -1321,7 +1253,7 @@ public partial class MainWindow : Window
         _muted = false;
         VolumeFlyoutValue.Text = percent + "%";
         MuteButton.Content = "Silenciar";
-        VolumeWaves.Visibility = percent == 0 ? Visibility.Collapsed : Visibility.Visible;
+        _systemTrayVm.SetVolume(percent, false, _audio.IsAvailable);
     }
 
     private void Mute_Click(object sender, RoutedEventArgs e)
@@ -1330,57 +1262,6 @@ public partial class MainWindow : Window
         UpdateSystemIcons(refreshWifi: false);
         VolumeFlyoutValue.Text = _muted ? "Mudo" : _volumePercent + "%";
         MuteButton.Content = _muted ? "Ativar som" : "Silenciar";
-    }
-
-    private void Language_Click(object sender, MouseButtonEventArgs e)
-    {
-        e.Handled = true;
-        Native.SendWinKey(Native.VK_SPACE);
-    }
-
-    private void Language_RightClick(object sender, MouseButtonEventArgs e)
-    {
-        e.Handled = true;
-
-        IntPtr foreground = Native.GetForegroundWindow();
-        IntPtr currentHkl = Native.GetForegroundKeyboardLayout();
-
-        var menu = new ContextMenu
-        {
-            PlacementTarget = LanguageBlock,
-            Placement = PlacementMode.Top,
-            VerticalOffset = -8
-        };
-
-        menu.Items.Add(new MenuItem { Header = "Layout do teclado", IsEnabled = false });
-
-        foreach (KeyboardService.KeyboardInfo layout in KeyboardService.GetLayouts())
-        {
-            var item = new MenuItem
-            {
-                Header = Escape(layout.DisplayName),
-                IsCheckable = true,
-                IsChecked = layout.Hkl == currentHkl
-            };
-
-            IntPtr hkl = layout.Hkl;
-            item.Click += (_, _) =>
-            {
-                if (foreground != IntPtr.Zero)
-                    Native.PostMessage(foreground, Native.WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, hkl);
-            };
-
-            menu.Items.Add(item);
-        }
-
-        menu.Items.Add(new Separator());
-        menu.Items.Add(new MenuItem
-        {
-            Header = "Alternar com Win+Espaço",
-            IsEnabled = false
-        });
-
-        OpenMenu(menu);
     }
 
     private void OpenMenu(ContextMenu menu)

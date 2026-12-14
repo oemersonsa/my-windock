@@ -1,0 +1,112 @@
+<UserControl x:Class="Dock.Controls.SystemTray"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Dock.Controls"
+             VerticalAlignment="Center">
+    <UserControl.Resources>
+        <controls:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
+    </UserControl.Resources>
+
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+
+        <!-- Pílula da área de sistema: Wi-Fi, volume e bateria.
+             Fundo transparente em repouso; branco 8% no hover e 14% ao
+             pressionar (animação de 130ms sobre a camada PillOverlay). -->
+        <Border x:Name="PillBorder"
+                CornerRadius="8"
+                Padding="8,0"
+                Background="Transparent"
+                Cursor="Hand"
+                MouseEnter="Pill_MouseEnter"
+                MouseLeave="Pill_MouseLeave"
+                MouseLeftButtonDown="Pill_MouseLeftButtonDown"
+                MouseLeftButtonUp="Pill_MouseLeftButtonUp">
+            <Grid>
+                <Border x:Name="PillOverlay"
+                        CornerRadius="8"
+                        Background="{StaticResource SysPillHoverBrush}"
+                        Opacity="0"
+                        IsHitTestVisible="False" />
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+
+                    <Grid x:Name="WifiHitArea"
+                          Width="28" Height="32"
+                          Margin="0,0,4,0"
+                          Background="Transparent"
+                          Cursor="Hand"
+                          ToolTip="{Binding WifiToolTip}"
+                          Visibility="{Binding WifiVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                          MouseLeftButtonUp="WifiHit_MouseLeftButtonUp">
+                        <TextBlock Text="{Binding WifiGlyph}"
+                                   FontFamily="{StaticResource SystemIconFontFamily}"
+                                   FontSize="18"
+                                   Foreground="{Binding WifiBrush}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   TextAlignment="Center" />
+                    </Grid>
+
+                    <Grid x:Name="VolumeHitArea"
+                          Width="28" Height="32"
+                          Margin="0,0,4,0"
+                          Background="Transparent"
+                          Cursor="Hand"
+                          ToolTip="{Binding VolumeToolTip}"
+                          Visibility="{Binding VolumeVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                          MouseLeftButtonUp="VolumeHit_MouseLeftButtonUp">
+                        <TextBlock Text="{Binding VolumeGlyph}"
+                                   FontFamily="{StaticResource SystemIconFontFamily}"
+                                   FontSize="18"
+                                   Foreground="{Binding VolumeBrush}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   TextAlignment="Center" />
+                    </Grid>
+
+                    <Grid x:Name="BatteryHitArea"
+                          Width="28" Height="32"
+                          Background="Transparent"
+                          Cursor="Hand"
+                          ToolTip="{Binding BatteryToolTip}"
+                          Visibility="{Binding BatteryVisible, Converter={StaticResource BoolToVisibilityConverter}}"
+                          MouseLeftButtonUp="BatteryHit_MouseLeftButtonUp">
+                        <TextBlock Text="{Binding BatteryGlyph}"
+                                   FontFamily="{StaticResource SystemIconFontFamily}"
+                                   FontSize="18"
+                                   Foreground="{Binding BatteryBrush}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   TextAlignment="Center" />
+                    </Grid>
+
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Hora e data -->
+        <Grid x:Name="ClockHitArea"
+              Margin="8,0,2,0"
+              Background="Transparent"
+              Cursor="Hand"
+              ToolTip="{Binding ClockToolTip}"
+              MouseLeftButtonUp="ClockHit_MouseLeftButtonUp">
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="{Binding ClockText}"
+                           FontFamily="{StaticResource ClockFontFamily}"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource TextBrush}"
+                           HorizontalAlignment="Right"
+                           Typography.NumeralAlignment="Tabular" />
+                <TextBlock Text="{Binding DateText}"
+                           FontFamily="{StaticResource ClockFontFamily}"
+                           FontSize="11"
+                           Foreground="{StaticResource SysMutedBrush}"
+                           HorizontalAlignment="Right"
+                           Margin="0,1,0,0" />
+            </StackPanel>
+        </Grid>
+
+    </StackPanel>
+</UserControl>

@@ -7,6 +7,15 @@
     <SolidColorBrush x:Key="TextBrush" Color="#F4F4F6" />
     <SolidColorBrush x:Key="MutedTextBrush" Color="#8E9199" />
 
+    <!-- Área de sistema: ícones, pílula e cores com significado -->
+    <SolidColorBrush x:Key="SysIconBrush" Color="#E6FFFFFF" />
+    <SolidColorBrush x:Key="SysMutedBrush" Color="#99FFFFFF" />
+    <SolidColorBrush x:Key="SysPillHoverBrush" Color="#14FFFFFF" />
+    <SolidColorBrush x:Key="SysPillPressedBrush" Color="#24FFFFFF" />
+    <SolidColorBrush x:Key="SysWarningBrush" Color="#FFC24B" />
+    <SolidColorBrush x:Key="SysCriticalBrush" Color="#FF5F5F" />
+    <SolidColorBrush x:Key="SysChargingBrush" Color="#FF7ED491" />
+
     <!-- ============================ ToolTip ============================ -->
     <Style TargetType="{x:Type ToolTip}">
         <Setter Property="OverridesDefaultStyle" Value="True" />

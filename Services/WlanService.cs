@@ -1,4 +1,8 @@
 using System.Globalization;
+using System.Net;
+using System.Net.Http;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -10,7 +14,25 @@ public sealed class WlanService : IDisposable
     private IntPtr _handle;
     private bool _unavailable;
 
-    public readonly record struct WifiState(bool HasWifi, bool Connected, string Ssid, int SignalPercent);
+    /// <summary>
+    /// Estado da rede para a área de sistema. <c>IsEthernet</c> indica conexão
+    /// cabeada ativa (quando o Wi-Fi está desconectado); <c>HasInternet</c> é o
+    /// resultado em cache da sonda de conectividade (otimista até a primeira
+    /// resposta).
+    /// </summary>
+    public readonly record struct WifiState(
+        bool HasWifi, bool Connected, string Ssid, int SignalPercent,
+        bool IsEthernet, bool HasInternet);
+
+    private static readonly HttpClient InternetProbeClient = new()
+    {
+        Timeout = TimeSpan.FromSeconds(3)
+    };
+
+    private readonly object _probeGate = new();
+    private Task? _internetProbe;
+    private DateTime _internetProbeAt;
+    private bool _internetOk = true;
 
     public WifiState GetState()
     {
@@ -33,7 +55,7 @@ public sealed class WlanService : IDisposable
             try
             {
                 int count = Marshal.ReadInt32(listPtr);
-                if (count <= 0) return default;
+                if (count <= 0) return EthernetOrDisconnected(hasWifi: false);
 
                 bool hasWifi = true;
                 bool connected = false;
@@ -48,12 +70,17 @@ public sealed class WlanService : IDisposable
 
                     var guid = Marshal.PtrToStructure<Guid>(item);
                     if (TryQueryConnection(guid, out string ssid, out int signal))
-                        return new WifiState(true, true, ssid, signal);
+                        return new WifiState(true, true, ssid, signal, false, ProbeInternet());
                 }
 
-                // Conexão ativa sem permissão de localização: mostra o ícone
-                // conectado, sem o nome da rede.
-                return new WifiState(hasWifi, connected, "", connected ? -1 : 0);
+                if (connected)
+                {
+                    // Conexão ativa sem permissão de localização: mostra o ícone
+                    // conectado, sem o nome da rede.
+                    return new WifiState(hasWifi, true, "", -1, false, ProbeInternet());
+                }
+
+                return EthernetOrDisconnected(hasWifi);
             }
             finally
             {
@@ -64,6 +91,73 @@ public sealed class WlanService : IDisposable
         {
             _unavailable = true;
             return default;
+        }
+    }
+
+    /// <summary>
+    /// Sem Wi-Fi conectado: verifica Ethernet ativa (com gateway) e, na falta
+    /// dela, devolve o Wi-Fi desconectado (HasWifi conforme as interfaces).
+    /// </summary>
+    private WifiState EthernetOrDisconnected(bool hasWifi)
+    {
+        bool wireless = hasWifi || HasWirelessInterface();
+
+        if (HasEthernetConnection())
+            return new WifiState(wireless, true, "", -1, true, ProbeInternet());
+
+        return new WifiState(wireless, false, "", 0, false, true);
+    }
+
+    private static bool HasWirelessInterface() =>
+        NetworkInterface.GetAllNetworkInterfaces()
+            .Any(i => i.NetworkInterfaceType == NetworkInterfaceType.Wireless80211);
+
+    private static bool HasEthernetConnection() =>
+        NetworkInterface.GetAllNetworkInterfaces().Any(i =>
+            i.NetworkInterfaceType == NetworkInterfaceType.Ethernet &&
+            i.OperationalStatus == OperationalStatus.Up &&
+            i.GetIPProperties().GatewayAddresses.Any(g =>
+                g.Address.AddressFamily == AddressFamily.InterNetwork &&
+                !g.Address.Equals(IPAddress.Loopback)));
+
+    /// <summary>
+    /// Resultado em cache da sonda de conectividade (mesma URL do NCSI do
+    /// Windows), renovada no máximo a cada 30s em background. Até a primeira
+    /// resposta, presume que há internet.
+    /// </summary>
+    private bool ProbeInternet()
+    {
+        lock (_probeGate)
+        {
+            if (_internetProbe == null ||
+                DateTime.UtcNow - _internetProbeAt > TimeSpan.FromSeconds(30))
+            {
+                _internetProbeAt = DateTime.UtcNow;
+                _internetProbe = Task.Run(ProbeInternetAsync);
+            }
+
+            return _internetOk;
+        }
+    }
+
+    private async Task ProbeInternetAsync()
+    {
+        bool ok;
+        try
+        {
+            string body = await InternetProbeClient.GetStringAsync(
+                "http://www.msftconnecttest.com/connecttest.txt")
+                .ConfigureAwait(false);
+            ok = body.Contains("Microsoft Connect Test", StringComparison.Ordinal);
+        }
+        catch
+        {
+            ok = false;
+        }
+
+        lock (_probeGate)
+        {
+            _internetOk = ok;
         }
     }
 

@@ -1,0 +1,65 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <!--
+      Fonte única de glifos da área de sistema (Segoe Fluent Icons com
+      fallback para Segoe MDL2 Assets) e das famílias de fonte usadas nela.
+      Os codepoints são os do Segoe MDL2 Assets (o Fluent os mantém para os
+      ícones legados); a escolha por estado fica em SystemTrayViewModel.
+    -->
+    <FontFamily x:Key="SystemIconFontFamily">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+    <FontFamily x:Key="ClockFontFamily">Segoe UI Variable Text, Segoe UI Variable Display, Segoe UI</FontFamily>
+
+    <!-- Wi-Fi -->
+    <sys:String x:Key="Glyph.WifiOff">&#xE871;</sys:String>
+    <sys:String x:Key="Glyph.Wifi1">&#xE872;</sys:String>
+    <sys:String x:Key="Glyph.Wifi2">&#xE873;</sys:String>
+    <sys:String x:Key="Glyph.Wifi3">&#xE874;</sys:String>
+    <sys:String x:Key="Glyph.Wifi4">&#xE701;</sys:String>
+    <!-- Mesmo desenho do Wi-Fi cheio; o estado "sem internet" é comunicado
+         pela cor de aviso e pelo tooltip. -->
+    <sys:String x:Key="Glyph.WifiNoInternet">&#xE701;</sys:String>
+    <sys:String x:Key="Glyph.Ethernet">&#xE909;</sys:String>
+
+    <!-- Volume -->
+    <sys:String x:Key="Glyph.VolumeMute">&#xE74F;</sys:String>
+    <sys:String x:Key="Glyph.VolumeLow">&#xE993;</sys:String>
+    <sys:String x:Key="Glyph.VolumeMedium">&#xE994;</sys:String>
+    <sys:String x:Key="Glyph.VolumeHigh">&#xE995;</sys:String>
+
+    <!-- Bateria: nível de 10 em 10% (0-9; 9 também serve para 100%) -->
+    <sys:String x:Key="Glyph.Battery0">&#xE850;</sys:String>
+    <sys:String x:Key="Glyph.Battery1">&#xE851;</sys:String>
+    <sys:String x:Key="Glyph.Battery2">&#xE852;</sys:String>
+    <sys:String x:Key="Glyph.Battery3">&#xE853;</sys:String>
+    <sys:String x:Key="Glyph.Battery4">&#xE854;</sys:String>
+    <sys:String x:Key="Glyph.Battery5">&#xE855;</sys:String>
+    <sys:String x:Key="Glyph.Battery6">&#xE856;</sys:String>
+    <sys:String x:Key="Glyph.Battery7">&#xE857;</sys:String>
+    <sys:String x:Key="Glyph.Battery8">&#xE858;</sys:String>
+    <sys:String x:Key="Glyph.Battery9">&#xE859;</sys:String>
+
+    <!-- Bateria carregando (com tomada), 0-8 -->
+    <sys:String x:Key="Glyph.BatteryCharging0">&#xE85A;</sys:String>
+    <sys:String x:Key="Glyph.BatteryCharging1">&#xE85B;</sys:String>
+    <sys:String x:Key="Glyph.BatteryCharging2">&#xE85C;</sys:String>
+    <sys:String x:Key="Glyph.BatteryCharging3">&#xE85D;</sys:String>
+    <sys:String x:Key="Glyph.BatteryCharging4">&#xE85E;</sys:String>
+    <sys:String x:Key="Glyph.BatteryCharging5">&#xE85F;</sys:String>
+    <sys:String x:Key="Glyph.BatteryCharging6">&#xE860;</sys:String>
+    <sys:String x:Key="Glyph.BatteryCharging7">&#xE861;</sys:String>
+    <sys:String x:Key="Glyph.BatteryCharging8">&#xE862;</sys:String>
+
+    <!-- Bateria em economia de energia (com folha), 0-8 -->
+    <sys:String x:Key="Glyph.BatterySaver0">&#xE863;</sys:String>
+    <sys:String x:Key="Glyph.BatterySaver1">&#xE864;</sys:String>
+    <sys:String x:Key="Glyph.BatterySaver2">&#xE865;</sys:String>
+    <sys:String x:Key="Glyph.BatterySaver3">&#xE866;</sys:String>
+    <sys:String x:Key="Glyph.BatterySaver4">&#xE867;</sys:String>
+    <sys:String x:Key="Glyph.BatterySaver5">&#xE868;</sys:String>
+    <sys:String x:Key="Glyph.BatterySaver6">&#xE869;</sys:String>
+    <sys:String x:Key="Glyph.BatterySaver7">&#xE86A;</sys:String>
+    <sys:String x:Key="Glyph.BatterySaver8">&#xE86B;</sys:String>
+
+</ResourceDictionary>
