@@ -1,8 +1,10 @@
 # Dock
 
-Um dock no estilo do macOS para Windows 11, feito em WPF (.NET 10). Ele substitui a barra de tarefas: reúne os aplicativos fixados, as janelas abertas, o Menu Iniciar e uma área de sistema com bateria, hora e data.
+Um dock no estilo do macOS para Windows 11, feito em WPF (.NET 10). Ele substitui a barra de tarefas: reúne os aplicativos fixados, as janelas abertas, o Menu Iniciar e uma área de sistema com Wi-Fi, volume, bateria e relógio.
 
-![Dock](docs/dock.png)
+![Dock com o ícone do WhatsApp ampliado pelo efeito de magnificação](docs/dock-magnification.png)
+
+*Na captura, o WhatsApp está ampliado pelo efeito de magnificação ao passar o mouse; **GL** e **PD** são janelas do Chrome em perfis diferentes, cada uma com seu ícone.*
 
 ## Recursos
 
@@ -14,7 +16,7 @@ Um dock no estilo do macOS para Windows 11, feito em WPF (.NET 10). Ele substitu
 - **Navegadores com perfis separados**: cada perfil do Chrome, Edge, Brave, Vivaldi e Opera vira um ícone próprio, com um selo circular com as iniciais e a cor do perfil. Várias janelas do mesmo perfil são agrupadas; perfis diferentes permanecem separados mesmo com o navegador já aberto. Clique com o botão direito em um perfil para fixá-lo no dock: o item fixado reabre exatamente aquele perfil (`--profile-directory` / `--user-data-dir`).
 - **Aplicativos da Microsoft Store**: o dock guarda o AppUserModelID (AUMID) além do caminho. Assim, WhatsApp, Terminal e outros aplicativos empacotados continuam fixados, abrem pela identidade do pacote e mantêm o ícone mesmo depois de uma atualização do aplicativo.
 - **Menu Iniciar** integrado (clique no ícone de quadrados) e **menu de energia** (Win+X) com o botão direito.
-- **Área de sistema**: pílula com Wi-Fi (barras por sinal, Ethernet, sem internet), volume com controle deslizante e bateria por nível (carregando, na tomada, cheia, economia de energia ou desconhecida), hora e data. Clique na hora abre as notificações/calendário; clique na bateria abre a economia de bateria.
+- **Área de sistema em pílula**: Wi-Fi (barras por sinal, Ethernet, sem internet), volume e bateria reunidos em um único botão arredondado, com glifos Segoe Fluent/MDL2 preenchidos e fundo sutil no hover/pressionar. A bateria troca de glifo por nível (carregando, na tomada, cheia, economia de energia ou desconhecida) e de cor com significado: amarela abaixo de 20%, vermelha abaixo de 10% e verde ao carregar. Hora e data usam Segoe UI Variable. Clique na hora abre as notificações/calendário; clique na bateria abre a economia de energia.
 - **Menus do sistema**: clique no Wi-Fi abre as configurações rápidas (Win+A); clique no volume abre o controle de volume.
 - **Substitui a barra de tarefas**: oculta a barra do Windows (com restauração automática de segurança) ou convive com ela, se você preferir.
 - **Janelas acima do dock**: opcionalmente, janelas maximizadas param acima do dock, como acontecia com a barra de tarefas. Ao ativar a opção, maximize a janela de novo (Win+↑) para que ela se ajuste.
@@ -78,6 +80,9 @@ Para importar de novo ou trocar a lista, clique com o botão direito no fundo do
 | Arrastar `.exe` / `.lnk` para o dock | Fixa o aplicativo. |
 | Clique no Wi-Fi | Abre as configurações rápidas do Windows (redes). |
 | Clique no volume | Abre o controle de volume (arraste ou use Silenciar). |
+| Clique na pílula (fundo) | Abre as configurações rápidas do Windows (Win+A). |
+| Clique na bateria | Abre as configurações de bateria/economia de energia. |
+| Clique no relógio | Abre notificações/calendário. |
 
 ## Configurações
 
@@ -135,7 +140,8 @@ Se algo der errado e a barra continuar oculta, execute o Gerenciador de Tarefas 
 - O dock é exibido apenas no monitor principal.
 - Os ícones da área de notificação do Windows (bandeja) não são espelhados no dock; a área de sistema mostra apenas Wi-Fi, volume, bateria, hora e data.
 - Ocultar a barra do Windows é feito via API não oficial (`ShowWindow` em `Shell_TrayWnd`). Atualizações do Windows podem mudar esse comportamento.
-- O Wi-Fi usa a API WLAN; o nome da rede só aparece se a localização do Windows estiver permitida. Sem essa permissão, o ícone mostra apenas se há conexão.
+- O Wi-Fi usa a API WLAN; o nome da rede só aparece se a localização do Windows estiver permitida. Sem essa permissão, o ícone mostra apenas se há conexão. A detecção de "sem internet" usa uma sonda de conectividade em cache (a mesma URL do NCSI), então pode levar alguns segundos para refletir uma queda.
+- A detecção da economia de energia lê o overlay de energia ativo no registro do Windows; é um indicador aproximado e pode não refletir todos os cenários de energia.
 - O Menu Iniciar é aberto simulando a tecla Windows; o menu em si continua sendo o do Windows 11.
 - Janelas que já estavam maximizadas quando o dock iniciou só passam a respeitar o espaço reservado depois de serem maximizadas novamente (Win+↑).
 
@@ -149,8 +155,11 @@ MainWindow.xaml(.cs)     dock: layout, cliques e popups
 SettingsWindow.xaml(.cs) janela de configurações
 Native.cs                interop Win32 (janelas, barra, área útil, bateria, tema)
 Controls/IconSlot.cs     controle de cada ícone (estado, salto e transformações)
+Controls/SystemTray      área de sistema: pílula Wi-Fi/volume/bateria e relógio
+                         (SystemTray.xaml(.cs) + SystemTrayViewModel.cs)
 Services/                configuração, magnificação, atalhos, ícones, perfis de navegador,
                          janelas, áudio, Wi-Fi, startup
 Themes/Controls.xaml     estilos escuros de menus, sliders, botões e toggles
+Themes/Glyphs.xaml       dicionário único de glifos (Segoe Fluent/MDL2) da área de sistema
 Models/DockModels.cs     modelos de dados
 ```
