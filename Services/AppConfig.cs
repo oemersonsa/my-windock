@@ -84,6 +84,40 @@ public sealed class AppConfig
         if (string.IsNullOrWhiteSpace(TintColor)) TintColor = "#1C1C1F";
         Magnification ??= new MagnificationOptions();
         Magnification.Normalize();
+
+        Pinned ??= new List<PinnedApp>();
+        var unique = new List<PinnedApp>(Pinned.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (PinnedApp? pin in Pinned)
+        {
+            if (pin == null || string.IsNullOrWhiteSpace(pin.Path)) continue;
+
+            // A gaveta de ícones ocultos foi removida; configurações antigas
+            // voltam a mostrar todos os fixados.
+            pin.Hidden = false;
+
+            if (string.IsNullOrWhiteSpace(pin.ProfileDirectory))
+                pin.ProfileDirectory = BrowserProfileService.ProfileDirectoryFromArguments(pin.Arguments);
+            if (string.IsNullOrWhiteSpace(pin.UserDataDirectory))
+                pin.UserDataDirectory = BrowserProfileService.UserDataDirectoryFromArguments(pin.Arguments);
+
+            // Em atalhos, o shell já aplica os argumentos gravados no .lnk.
+            // Em executáveis diretos, garantimos perfil e diretório de dados
+            // explicitamente para que o clique abra o perfil correto e não o
+            // último utilizado.
+            if (!pin.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) &&
+                (!string.IsNullOrWhiteSpace(pin.ProfileDirectory) ||
+                 !string.IsNullOrWhiteSpace(pin.UserDataDirectory)))
+            {
+                pin.Arguments = BrowserProfileService.ComposeArguments(
+                    pin.Arguments, pin.ProfileDirectory, pin.UserDataDirectory);
+            }
+
+            if (seen.Add(pin.Identity)) unique.Add(pin);
+        }
+
+        Pinned = unique;
     }
 
     public void Save()

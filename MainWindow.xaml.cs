@@ -17,8 +17,6 @@ namespace Dock;
 
 public partial class MainWindow : Window
 {
-    private const string DockDragFormat = "Dock.Internal.Pin";
-
     private readonly AppConfig _config;
     private readonly WindowService _windowService = new();
     private readonly IconService _iconService = new();
@@ -26,7 +24,6 @@ public partial class MainWindow : Window
     private readonly WlanService _wlan = new();
 
     private readonly List<IconSlot> _slots = new();
-    private readonly List<IconSlot> _drawerSlots = new();
     private readonly Dictionary<string, IconSlot> _slotsByKey = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DockItem> _items = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _runningOrder = new();
@@ -62,8 +59,6 @@ public partial class MainWindow : Window
     private IconSlot? _magnifyRaisedSlot;
 
     private int _systemTickCounter;
-    private bool _suppressClick;
-    private int _hiddenCount;
     private ContextMenu? _openMenu;
     private WlanService.WifiState _wifi;
     private bool _wifiChecked;
@@ -113,7 +108,7 @@ public partial class MainWindow : Window
             RefreshApps(force: false);
         };
 
-        // Fecha a gaveta quando o usuário clica fora dela e fora do dock.
+        // Fecha menus/popups abertos quando o usuário clica fora do dock.
         _popupWatchTimer = new DispatcherTimer(DispatcherPriority.Input)
         {
             Interval = TimeSpan.FromMilliseconds(55)
@@ -158,7 +153,6 @@ public partial class MainWindow : Window
         }
 
         VolumePopup.IsOpen = false;
-        DrawerPopup.IsOpen = false;
 
         Native.RestoreWorkArea();
 
@@ -206,7 +200,17 @@ public partial class MainWindow : Window
         DockChrome.Height = height + headroom;
         DockBar.Height = height;
         DockBar.CornerRadius = new CornerRadius(Math.Min(18, height / 3.2));
-        StartSlot.Height = Math.Min(46, height - 6);
+        // Mesma altura dos slots dos aplicativos e desenho centrado: o centro
+        // do Iniciar coincide com o centro dos demais ícones.
+        StartSlot.Height = _effectiveIconSize + 8;
+
+        // A fileira fica alinhada pela base; a margem inferior é calculada
+        // para que o centro da fileira coincida com o centro da barra em
+        // qualquer altura/tamanho configurado:
+        // centro da barra = base - 4 - altura/2; centro da fileira =
+        // base - margem - (ícone+8)/2  =>  margem = (altura - ícone)/2.
+        double rowBottomMargin = Math.Max(0, (height - _effectiveIconSize) / 2.0);
+        DockRowHost.Margin = new Thickness(7, 0, 7, rowBottomMargin);
 
         Color tint = ParseColor(_config.TintColor, Color.FromRgb(28, 28, 31));
         byte alpha = (byte)Math.Round(Math.Clamp(_config.BackgroundOpacity, 0, 1) * 255);
@@ -270,6 +274,7 @@ public partial class MainWindow : Window
     private void EnsureTaskbarHidden()
     {
         if (!_config.HideWindowsTaskbar || _closing) return;
+
         if (Native.IsTaskbarVisible())
         {
             Native.HideTaskbar();
@@ -417,25 +422,47 @@ public partial class MainWindow : Window
         }
 
         BatteryBlock.Visibility = Visibility.Visible;
-        BatteryText.Text = battery.Percent + "%";
 
-        const double innerWidth = 14.2;
-        BatteryFill.Width = Math.Max(1.4, innerWidth * Math.Clamp(battery.Percent, 3, 100) / 100.0);
+        bool unknown = battery.Unknown;
+        bool full = battery.Full;
+        bool charging = battery.Charging;
+        bool onAc = battery.OnAc && !charging && !full;
 
-        Color fillColor = battery.Charging
+        BatteryBoltBadge.Visibility = charging ? Visibility.Visible : Visibility.Collapsed;
+        BatteryAcBadge.Visibility = onAc ? Visibility.Visible : Visibility.Collapsed;
+        BatteryUnknownText.Visibility = unknown ? Visibility.Visible : Visibility.Collapsed;
+        BatteryFill.Visibility = unknown ? Visibility.Collapsed : Visibility.Visible;
+
+        Color fillColor = charging || full
             ? Color.FromRgb(0x8C, 0xE3, 0x6F)
-            : battery.Percent <= 10
-                ? Color.FromRgb(0xFF, 0x6B, 0x6B)
-                : battery.Percent <= 20
-                    ? Color.FromRgb(0xFF, 0xB4, 0x54)
-                    : Color.FromArgb(0xD9, 0xFF, 0xFF, 0xFF);
+            : unknown
+                ? Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)
+                : battery.Percent <= 10
+                    ? Color.FromRgb(0xFF, 0x6B, 0x6B)
+                    : battery.Percent <= 20
+                        ? Color.FromRgb(0xFF, 0xB4, 0x54)
+                        : Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF);
+
+        BatteryBody.BorderBrush = new SolidColorBrush(
+            unknown ? Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xD9, 0xFF, 0xFF, 0xFF));
 
         BatteryFill.Background = new SolidColorBrush(fillColor);
+        // 16.6 = largura interna do corpo (23 - borda 2×1.1 - padding 2×1.6).
+        BatteryFill.Width = full
+            ? 16.6
+            : Math.Max(1.4, 16.6 * Math.Clamp(battery.Percent, 3, 100) / 100.0);
 
-        string tooltip = $"Bateria: {battery.Percent}%";
-        if (battery.Charging) tooltip += " (carregando)";
-        else if (battery.OnAc) tooltip += " (na tomada)";
-        BatteryBlock.ToolTip = tooltip;
+        BatteryBlock.ToolTip = unknown
+            ? "Bateria: estado desconhecido"
+            : charging
+                ? "Bateria: carregando"
+                : full
+                    ? "Bateria: cheia (na tomada)"
+                    : onAc
+                        ? "Bateria: na tomada, sem carregar"
+                        : battery.Percent <= 20
+                            ? "Bateria: descarregando (nível baixo)"
+                            : "Bateria: descarregando";
     }
 
     private void UpdateFullscreenVisibility()
@@ -481,7 +508,6 @@ public partial class MainWindow : Window
             }
 
             var items = new List<DockItem>();
-            var hiddenItems = new List<DockItem>();
             var itemKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var usedRunning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             IntPtr foreground = Native.GetForegroundWindow();
@@ -490,37 +516,51 @@ public partial class MainWindow : Window
             {
                 if (string.IsNullOrWhiteSpace(pin.Path)) continue;
 
-                string key = "pin:" + pin.Path.ToLowerInvariant();
-                if (!itemKeys.Add(key)) continue;
-
                 ShortcutInfo shortcut = ShortcutResolver.Resolve(pin.Path);
                 RunningApp? match = FindRunningForPin(pin, shortcut, running, usedRunning);
 
                 if (match != null)
                     usedRunning.Add(match.Key);
 
+                string key = "pin:" + pin.Identity;
+                if (!itemKeys.Add(key)) continue;
+
+                BrowserProfile? profile = ResolvePinProfile(pin, shortcut, match);
+                AdoptPinProfile(pin, shortcut, profile, match);
+
+                string name = profile != null
+                    ? $"{profile.Browser} – {profile.DisplayName}"
+                    : string.IsNullOrWhiteSpace(pin.Name)
+                        ? Path.GetFileNameWithoutExtension(pin.Path)
+                        : pin.Name;
+
+                bool shortcutPath = IsShortcutFile(pin.Path);
+                string? arguments = shortcutPath
+                    ? null
+                    : BrowserProfileService.ComposeArguments(
+                        pin.Arguments, profile?.Directory, profile?.UserDataDirectory);
+
                 var item = new DockItem
                 {
                     Key = key,
-                    Name = string.IsNullOrWhiteSpace(pin.Name)
-                        ? Path.GetFileNameWithoutExtension(pin.Path)
-                        : pin.Name,
+                    Name = name,
                     LaunchPath = pin.Path,
-                    LaunchArguments = pin.Arguments,
+                    LaunchArguments = arguments,
                     IconPath = pin.Path,
-                    Aumid = shortcut.Aumid,
+                    Aumid = !string.IsNullOrWhiteSpace(pin.Aumid) ? pin.Aumid : shortcut.Aumid ?? match?.Aumid,
                     IconWindow = match?.Windows.FirstOrDefault()?.Handle ?? IntPtr.Zero,
                     IsPinned = true,
                     Pin = pin,
+                    ProfileDirectory = profile?.Directory,
+                    UserDataDirectory = profile?.UserDataDirectory,
+                    ProfileName = profile?.DisplayName,
+                    ProfileBadge = profile?.Badge,
+                    ProfileColor = profile?.BadgeColor,
                     Windows = match?.Windows ?? new List<AppWindow>()
                 };
 
                 item.IsActive = item.Windows.Any(w => w.Handle == foreground);
-
-                if (pin.Hidden)
-                    hiddenItems.Add(item);
-                else
-                    items.Add(item);
+                items.Add(item);
             }
 
             foreach (string key in _runningOrder)
@@ -529,15 +569,25 @@ public partial class MainWindow : Window
                 if (usedRunning.Contains(app.Key)) continue;
                 if (!itemKeys.Add(app.Key)) continue;
 
+                BrowserProfile? profile = ProfileForRunning(app);
                 var item = new DockItem
                 {
                     Key = app.Key,
                     Name = app.Name,
                     LaunchPath = app.ExePath,
+                    LaunchArguments = profile != null
+                        ? BrowserProfileService.ComposeArguments(
+                            null, profile.Directory, profile.UserDataDirectory)
+                        : null,
                     IconPath = app.ExePath,
                     Aumid = app.Aumid,
                     IconWindow = app.Windows.FirstOrDefault()?.Handle ?? IntPtr.Zero,
                     IsPinned = false,
+                    ProfileDirectory = profile?.Directory,
+                    UserDataDirectory = profile?.UserDataDirectory,
+                    ProfileName = profile?.DisplayName,
+                    ProfileBadge = profile?.Badge,
+                    ProfileColor = profile?.BadgeColor,
                     Windows = app.Windows
                 };
 
@@ -546,18 +596,14 @@ public partial class MainWindow : Window
             }
 
             string signature = string.Join("|",
-                items.Concat(hiddenItems).Select(i => $"{i.Key}:{i.IsPinned}:{i.IsHidden}"));
+                items.Select(i => $"{i.Key}:{i.IsPinned}:{i.ProfileDirectory}:{i.ProfileName}"));
             _items.Clear();
-            foreach (DockItem item in items.Concat(hiddenItems))
+            foreach (DockItem item in items)
                 _items[item.Key] = item;
-
-            _hiddenCount = hiddenItems.Count;
-            UpdateDrawerBadge();
 
             if (force || signature != _signature)
             {
                 RebuildSlots(items);
-                RebuildDrawer(hiddenItems);
                 _signature = signature;
             }
             else
@@ -579,14 +625,57 @@ public partial class MainWindow : Window
         HashSet<string> used)
     {
         string? target = shortcut.TargetPath;
-        string? aumid = shortcut.Aumid;
+        if (string.IsNullOrWhiteSpace(target) && !IsShortcutFile(pin.Path))
+            target = pin.Path;
+
+        string? aumid = !string.IsNullOrWhiteSpace(pin.Aumid) ? pin.Aumid : shortcut.Aumid;
+
+        bool browserPin = BrowserProfileService.IsSupportedBrowser(target) ||
+                          BrowserProfileService.IsSupportedBrowser(pin.Path);
+        if (browserPin)
+        {
+            string? profileDirectory = pin.ProfileDirectory ??
+                BrowserProfileService.ProfileDirectoryFromArguments(pin.Arguments) ??
+                BrowserProfileService.ProfileDirectoryFromArguments(shortcut.Arguments);
+
+            // Sem um perfil explícito o atalho é apenas um lançador: ele abre o
+            // perfil padrão/último usado. Cada janela em execução continua sendo
+            // um item independente, com seu próprio selo de perfil.
+            if (string.IsNullOrWhiteSpace(profileDirectory)) return null;
+
+            string? userData = pin.UserDataDirectory ??
+                BrowserProfileService.UserDataDirectoryFromArguments(pin.Arguments) ??
+                BrowserProfileService.UserDataDirectoryFromArguments(shortcut.Arguments);
+
+            IEnumerable<RunningApp> candidates = running.Where(r =>
+                !used.Contains(r.Key) &&
+                r.ExePath != null &&
+                PathsEqual(r.ExePath, target) &&
+                string.Equals(r.ProfileDirectory, profileDirectory, StringComparison.OrdinalIgnoreCase));
+
+            if (!string.IsNullOrWhiteSpace(userData))
+            {
+                candidates = candidates.Where(r =>
+                    string.IsNullOrWhiteSpace(r.UserDataDirectory) ||
+                    PathsEqual(r.UserDataDirectory, userData));
+            }
+
+            return candidates.FirstOrDefault();
+        }
+
+        // Aplicativos empacotados (WhatsApp, Terminal etc.) mudam o caminho a
+        // cada atualização; o AUMID é a identidade estável. Navegadores ficam
+        // de fora: todos os perfis do Chrome compartilham o AUMID "Chrome".
+        if (!string.IsNullOrWhiteSpace(aumid))
+        {
+            RunningApp? byAumid = running.FirstOrDefault(r =>
+                !used.Contains(r.Key) &&
+                r.Aumid != null &&
+                string.Equals(r.Aumid, aumid, StringComparison.OrdinalIgnoreCase));
+            if (byAumid != null) return byAumid;
+        }
+
         bool explorerShortcut = IsExplorerShortcut(pin, shortcut);
-
-        // Navegadores com perfis: o atalho fixado serve apenas para abrir;
-        // cada janela em execução vira um item separado no dock.
-        if (WindowService.IsPerWindowApp(target) || WindowService.IsPerWindowApp(pin.Path))
-            return null;
-
         if (string.IsNullOrEmpty(target) && explorerShortcut)
             target = ExplorerExe;
 
@@ -600,24 +689,132 @@ public partial class MainWindow : Window
             if (byPath != null) return byPath;
         }
 
-        if (!string.IsNullOrEmpty(aumid))
-        {
-            RunningApp? byAumid = running.FirstOrDefault(r =>
-                !used.Contains(r.Key) &&
-                r.Aumid != null &&
-                string.Equals(r.Aumid, aumid, StringComparison.OrdinalIgnoreCase));
-            if (byAumid != null) return byAumid;
-        }
-
         if (explorerShortcut)
         {
-            return running.FirstOrDefault(r =>
+            RunningApp? explorer = running.FirstOrDefault(r =>
                 !used.Contains(r.Key) &&
                 r.ExePath != null &&
                 PathsEqual(r.ExePath, ExplorerExe));
+            if (explorer != null) return explorer;
+        }
+
+        // Atalhos de aplicativos da Store podem apontar para um executável
+        // lançador diferente do processo que possui a janela. Compara a pasta
+        // do pacote e, por último, o início do nome do executável.
+        string? package = PackageName(target);
+        if (package != null)
+        {
+            RunningApp? byPackage = running.FirstOrDefault(r =>
+                !used.Contains(r.Key) &&
+                r.ExePath != null &&
+                r.ExePath.Contains(@"\WindowsApps\" + package, StringComparison.OrdinalIgnoreCase));
+            if (byPackage != null) return byPackage;
+
+            string stem = Path.GetFileNameWithoutExtension(target!);
+            if (stem.Length >= 4)
+            {
+                return running.FirstOrDefault(r =>
+                    !used.Contains(r.Key) &&
+                    r.ExePath != null &&
+                    Path.GetFileNameWithoutExtension(r.ExePath)
+                        .StartsWith(stem, StringComparison.OrdinalIgnoreCase));
+            }
         }
 
         return null;
+    }
+
+    private static bool IsShortcutFile(string? path) =>
+        path != null &&
+        (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
+         path.EndsWith(".url", StringComparison.OrdinalIgnoreCase));
+
+    private static string? PackageName(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+
+        const string marker = @"\WindowsApps\";
+        int index = path.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (index < 0) return null;
+
+        string rest = path[(index + marker.Length)..];
+        int slash = rest.IndexOf('\\');
+        string folder = slash > 0 ? rest[..slash] : rest;
+        int underscore = folder.IndexOf('_');
+        return (underscore > 0 ? folder[..underscore] : folder).ToLowerInvariant();
+    }
+
+    private static BrowserProfile? ProfileForRunning(RunningApp app)
+    {
+        if (!BrowserProfileService.IsSupportedBrowser(app.ExePath) ||
+            string.IsNullOrWhiteSpace(app.ProfileDirectory))
+            return null;
+
+        string browser = BrowserProfileService.BrowserDisplayName(app.ExePath);
+        string name = string.IsNullOrWhiteSpace(app.ProfileName)
+            ? app.ProfileDirectory
+            : app.ProfileName;
+
+        return new BrowserProfile(
+            browser,
+            app.UserDataDirectory ?? "",
+            app.ProfileDirectory,
+            name,
+            BrowserProfileService.BuildBadge(name, app.ProfileDirectory),
+            BrowserProfileService.ColorForProfile(app.ProfileDirectory),
+            0);
+    }
+
+    private static BrowserProfile? ResolvePinProfile(
+        PinnedApp pin, ShortcutInfo shortcut, RunningApp? match)
+    {
+        string? exe = match?.ExePath ?? shortcut.TargetPath;
+        if (!BrowserProfileService.IsSupportedBrowser(exe) &&
+            BrowserProfileService.IsSupportedBrowser(pin.Path))
+            exe = pin.Path;
+
+        if (!BrowserProfileService.IsSupportedBrowser(exe)) return null;
+
+        string? arguments = pin.Arguments ?? shortcut.Arguments;
+        string? directory = pin.ProfileDirectory ??
+            BrowserProfileService.ProfileDirectoryFromArguments(arguments) ??
+            match?.ProfileDirectory;
+        if (string.IsNullOrWhiteSpace(directory)) return null;
+
+        string? userData = pin.UserDataDirectory ??
+            BrowserProfileService.UserDataDirectoryFromArguments(arguments) ??
+            match?.UserDataDirectory;
+
+        string browser = BrowserProfileService.BrowserDisplayName(exe);
+        string display = !string.IsNullOrWhiteSpace(match?.ProfileName)
+            ? match.ProfileName
+            : !string.IsNullOrWhiteSpace(pin.ProfileName)
+                ? pin.ProfileName
+                : BrowserProfileService.DisplayNameFor(userData, directory, browser);
+
+        return new BrowserProfile(
+            browser,
+            userData ?? "",
+            directory,
+            display,
+            BrowserProfileService.BuildBadge(display, directory),
+            BrowserProfileService.ColorForProfile(directory),
+            0);
+    }
+
+    private static void AdoptPinProfile(
+        PinnedApp pin, ShortcutInfo shortcut, BrowserProfile? profile, RunningApp? match)
+    {
+        if (string.IsNullOrWhiteSpace(pin.Aumid))
+            pin.Aumid = shortcut.Aumid ?? match?.Aumid;
+
+        if (profile == null) return;
+
+        pin.ProfileDirectory ??= profile.Directory;
+        if (string.IsNullOrWhiteSpace(pin.UserDataDirectory) &&
+            !string.IsNullOrWhiteSpace(profile.UserDataDirectory))
+            pin.UserDataDirectory = profile.UserDataDirectory;
+        pin.ProfileName ??= profile.DisplayName;
     }
 
     private static bool IsExplorerShortcut(PinnedApp pin, ShortcutInfo shortcut)
@@ -676,7 +873,7 @@ public partial class MainWindow : Window
         int index = 0;
         foreach (DockItem item in items)
         {
-            item.Icon ??= _iconService.GetIcon(item.IconPath, item.Aumid, item.IconWindow);
+            item.Icon ??= GetItemIcon(item);
 
             var slot = new IconSlot(item.Name, slotWidth, slotHeight, _effectiveIconSize)
             {
@@ -687,7 +884,7 @@ public partial class MainWindow : Window
             slot.SetIcon(item.Icon);
             slot.SetState(item.IsRunning, item.IsActive);
             ToolTipService.SetVerticalOffset(slot, -tooltipLift);
-            WireSlot(slot, hideWhenDragged: true);
+            WireSlot(slot);
 
             AppsRow.Children.Add(slot);
             _slots.Add(slot);
@@ -702,116 +899,37 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RebuildDrawer(List<DockItem> hiddenItems)
+    private ImageSource? GetItemIcon(DockItem item)
     {
-        DrawerRow.Children.Clear();
-        _drawerSlots.Clear();
+        ImageSource? icon = _iconService.GetIcon(item.IconPath, item.Aumid, item.IconWindow);
+        if (icon == null || string.IsNullOrWhiteSpace(item.ProfileBadge)) return icon;
 
-        const double iconSize = 28;
-        double slotWidth = iconSize + 12;
-
-        foreach (DockItem item in hiddenItems)
-        {
-            item.Icon ??= _iconService.GetIcon(item.IconPath, item.Aumid, item.IconWindow);
-
-            var slot = new IconSlot(item.Name, slotWidth, iconSize + 6, iconSize)
-            {
-                Item = item
-            };
-
-            slot.SetIcon(item.Icon);
-            slot.SetState(item.IsRunning, item.IsActive);
-            WireSlot(slot, hideWhenDragged: false);
-
-            DrawerRow.Children.Add(slot);
-            _drawerSlots.Add(slot);
-            _slotsByKey[item.Key] = slot;
-        }
-
-        if (DrawerPopup.IsOpen) CenterDrawer();
+        return _iconService.GetProfileBadge(
+            icon,
+            item.Key + "|" + item.ProfileDirectory,
+            item.ProfileBadge,
+            item.ProfileColor ?? BrowserProfileService.ColorForProfile(item.ProfileDirectory));
     }
 
-    private void WireSlot(IconSlot slot, bool hideWhenDragged)
+    private void WireSlot(IconSlot slot)
     {
         slot.Clicked += (_, _) =>
         {
-            CloseDrawer();
-            if (slot.Item != null && !_suppressClick) OnItemClicked(slot.Item);
+            if (slot.Item != null) OnItemClicked(slot.Item);
         };
         slot.RightClicked += (_, _) =>
         {
-            CloseDrawer();
             if (slot.Item != null) ShowAppMenu(slot);
         };
         slot.MiddleClicked += (_, _) =>
         {
             if (slot.Item != null) Launch(slot.Item);
         };
-
-        Point start = new(-100, -100);
-        bool dragging = false;
-
-        slot.PreviewMouseLeftButtonDown += (_, e) =>
-        {
-            start = e.GetPosition(slot);
-            dragging = false;
-        };
-
-        slot.MouseMove += (_, e) =>
-        {
-            if (dragging || slot.Item == null) return;
-            if (e.LeftButton != MouseButtonState.Pressed) return;
-
-            Point pos = e.GetPosition(slot);
-            if (Math.Abs(pos.X - start.X) < 8 && Math.Abs(pos.Y - start.Y) < 8) return;
-
-            dragging = true;
-            StartPinDrag(slot, hideWhenDragged);
-        };
-    }
-
-    private sealed record PinDragPayload(string Kind, string? Path, string? Name);
-
-    private void StartPinDrag(IconSlot slot, bool hide)
-    {
-        DockItem? item = slot.Item;
-        if (item == null) return;
-
-        PinDragPayload payload;
-
-        if (item.Pin != null)
-            payload = new PinDragPayload(hide ? "hide" : "show", item.Pin.Path, item.Name);
-        else if (hide && !string.IsNullOrWhiteSpace(item.LaunchPath))
-            payload = new PinDragPayload("newhide", item.LaunchPath, item.Name);
-        else
-            return;
-
-        // Ao arrastar um ícone visível, a gaveta abre para servir de alvo.
-        if (hide && !DrawerPopup.IsOpen)
-            OpenDrawer();
-
-        _suppressClick = true;
-
-        try
-        {
-            DragDrop.DoDragDrop(slot, new DataObject(DockDragFormat, payload), DragDropEffects.Move);
-        }
-        finally
-        {
-            Dispatcher.BeginInvoke(new Action(() => _suppressClick = false),
-                DispatcherPriority.Background);
-        }
     }
 
     private void UpdateSlots()
     {
-        UpdateSlotList(_slots);
-        UpdateSlotList(_drawerSlots);
-    }
-
-    private void UpdateSlotList(List<IconSlot> slots)
-    {
-        foreach (IconSlot slot in slots)
+        foreach (IconSlot slot in _slots)
         {
             if (slot.Item == null) continue;
             if (!_items.TryGetValue(slot.Item.Key, out DockItem? item)) continue;
@@ -819,73 +937,13 @@ public partial class MainWindow : Window
             slot.Item = item;
             slot.SetState(item.IsRunning, item.IsActive);
             slot.SetLabel(item.Name);
-        }
-    }
 
-    private void UpdateDrawerBadge()
-    {
-        DrawerBadge.Visibility = _hiddenCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        DrawerBadgeText.Text = _hiddenCount > 9 ? "9+" : _hiddenCount.ToString();
-        DrawerCount.Text = _hiddenCount == 1 ? "1 item" : $"{_hiddenCount} itens";
-        DrawerToggle.ToolTip = _hiddenCount == 0
-            ? "Ícones ocultos (arraste um ícone para cá)"
-            : $"Ícones ocultos: {_hiddenCount} (arraste para cá ou de volta ao dock)";
-    }
-
-    private void HidePin(PinDragPayload payload)
-    {
-        if (string.IsNullOrWhiteSpace(payload.Path)) return;
-
-        PinnedApp? pin = _config.Pinned.FirstOrDefault(p =>
-            string.Equals(p.Path, payload.Path, StringComparison.OrdinalIgnoreCase));
-
-        if (pin == null && payload.Kind == "newhide")
-        {
-            pin = new PinnedApp
+            if (item.Icon == null)
             {
-                Name = string.IsNullOrWhiteSpace(payload.Name)
-                    ? Path.GetFileNameWithoutExtension(payload.Path)
-                    : payload.Name,
-                Path = payload.Path
-            };
-            _config.Pinned.Add(pin);
+                item.Icon = GetItemIcon(item);
+                slot.SetIcon(item.Icon);
+            }
         }
-
-        if (pin == null) return;
-
-        pin.Hidden = true;
-        _config.Save();
-        _signature = "";
-        RefreshApps(force: true);
-        _settings?.RefreshPinCount();
-    }
-
-    private void ShowPin(PinnedApp pin)
-    {
-        pin.Hidden = false;
-        _config.Save();
-        _signature = "";
-        RefreshApps(force: true);
-        _settings?.RefreshPinCount();
-    }
-
-    private void ShowAllHidden()
-    {
-        bool changed = false;
-
-        foreach (PinnedApp pin in _config.Pinned)
-        {
-            if (!pin.Hidden) continue;
-            pin.Hidden = false;
-            changed = true;
-        }
-
-        if (!changed) return;
-
-        _config.Save();
-        _signature = "";
-        RefreshApps(force: true);
-        _settings?.RefreshPinCount();
     }
 
     private void RefreshSoon()
@@ -927,27 +985,43 @@ public partial class MainWindow : Window
 
     private void Launch(DockItem item)
     {
-        if (string.IsNullOrWhiteSpace(item.LaunchPath)) return;
+        if (string.IsNullOrWhiteSpace(item.LaunchPath) &&
+            string.IsNullOrWhiteSpace(item.Aumid))
+            return;
 
         try
         {
-            var info = new ProcessStartInfo
-            {
-                FileName = item.LaunchPath,
-                UseShellExecute = true
-            };
+            var info = new ProcessStartInfo { UseShellExecute = true };
 
-            if (!string.IsNullOrWhiteSpace(item.LaunchArguments))
-                info.Arguments = item.LaunchArguments;
+            // Aplicativos da Microsoft Store devem ser abertos pela identidade
+            // do pacote. O caminho em WindowsApps muda a cada atualização e
+            // nem sempre pode ser executado diretamente.
+            if (!string.IsNullOrWhiteSpace(item.Aumid) && !IsShortcutFile(item.LaunchPath))
+            {
+                string aumid = item.Aumid.Trim();
+                string argument = aumid.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
+                    ? aumid
+                    : "shell:AppsFolder\\" + aumid;
+
+                info.FileName = ExplorerExe;
+                info.Arguments = argument.Contains(' ') ? "\"" + argument + "\"" : argument;
+            }
+            else
+            {
+                info.FileName = item.LaunchPath!;
+                if (!string.IsNullOrWhiteSpace(item.LaunchArguments))
+                    info.Arguments = item.LaunchArguments;
+            }
 
             Process.Start(info);
             RefreshSoon();
         }
         catch (Exception ex)
         {
-            AppConfig.Log($"Falha ao abrir '{item.LaunchPath}': {ex}");
+            string target = item.Aumid ?? item.LaunchPath ?? "";
+            AppConfig.Log($"Falha ao abrir '{target}': {ex}");
             MessageBox.Show(
-                $"Não foi possível abrir:\n{item.LaunchPath}\n\n{ex.Message}",
+                $"Não foi possível abrir:\n{target}\n\n{ex.Message}",
                 "Dock", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -1029,19 +1103,6 @@ public partial class MainWindow : Window
             var moveRight = new MenuItem { Header = "Mover para a direita" };
             moveRight.Click += (_, _) => MovePin(item.Pin, 1);
             menu.Items.Add(moveRight);
-
-            if (item.Pin.Hidden)
-            {
-                var show = new MenuItem { Header = "Mostrar no dock" };
-                show.Click += (_, _) => ShowPin(item.Pin);
-                menu.Items.Add(show);
-            }
-            else
-            {
-                var hide = new MenuItem { Header = "Mover para a gaveta" };
-                hide.Click += (_, _) => HidePin(new PinDragPayload("hide", item.Pin.Path, item.Name));
-                menu.Items.Add(hide);
-            }
         }
         else
         {
@@ -1059,9 +1120,28 @@ public partial class MainWindow : Window
     {
         string? path = item.LaunchPath;
         if (string.IsNullOrWhiteSpace(path)) return;
-        if (_config.Pinned.Any(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase))) return;
 
-        _config.Pinned.Add(new PinnedApp { Name = item.Name, Path = path });
+        string? arguments = item.ProfileDirectory != null
+            ? BrowserProfileService.ComposeArguments(
+                item.LaunchArguments, item.ProfileDirectory, item.UserDataDirectory)
+            : item.LaunchArguments;
+
+        var pin = new PinnedApp
+        {
+            Name = item.Name,
+            Path = path,
+            Arguments = arguments,
+            Aumid = item.Aumid,
+            ProfileDirectory = item.ProfileDirectory,
+            UserDataDirectory = item.UserDataDirectory,
+            ProfileName = item.ProfileName
+        };
+
+        if (_config.Pinned.Any(p => string.Equals(p.Identity, pin.Identity,
+                StringComparison.OrdinalIgnoreCase)))
+            return;
+
+        _config.Pinned.Add(pin);
         _config.Save();
         _signature = "";
         RefreshApps(force: true);
@@ -1071,8 +1151,8 @@ public partial class MainWindow : Window
     private void RemovePin(PinnedApp pin)
     {
         _config.Pinned.RemoveAll(p =>
-            string.Equals(p.Path, pin.Path, StringComparison.OrdinalIgnoreCase) ||
-            ReferenceEquals(p, pin));
+            ReferenceEquals(p, pin) ||
+            string.Equals(p.Identity, pin.Identity, StringComparison.OrdinalIgnoreCase));
 
         _config.Save();
         _signature = "";
@@ -1083,7 +1163,8 @@ public partial class MainWindow : Window
     private void MovePin(PinnedApp pin, int delta)
     {
         int index = _config.Pinned.FindIndex(p =>
-            ReferenceEquals(p, pin) || string.Equals(p.Path, pin.Path, StringComparison.OrdinalIgnoreCase));
+            ReferenceEquals(p, pin) ||
+            string.Equals(p.Identity, pin.Identity, StringComparison.OrdinalIgnoreCase));
         int target = index + delta;
         if (index < 0 || target < 0 || target >= _config.Pinned.Count) return;
 
@@ -1111,17 +1192,42 @@ public partial class MainWindow : Window
         _settings?.RefreshPinCount();
     }
 
-    private void AddPinFromFile(string path, bool hidden = false)
+    private void AddPinFromFile(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
-        if (_config.Pinned.Any(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase))) return;
 
-        _config.Pinned.Add(new PinnedApp
+        ShortcutInfo info = ShortcutResolver.Resolve(path);
+        string? profileDirectory =
+            BrowserProfileService.ProfileDirectoryFromArguments(info.Arguments);
+        string? userDataDirectory =
+            BrowserProfileService.UserDataDirectoryFromArguments(info.Arguments);
+
+        string? profileName = null;
+        string name = Path.GetFileNameWithoutExtension(path);
+
+        if (profileDirectory != null)
         {
-            Name = Path.GetFileNameWithoutExtension(path),
+            string browser = BrowserProfileService.BrowserDisplayName(info.TargetPath ?? path);
+            profileName = BrowserProfileService.DisplayNameFor(
+                userDataDirectory, profileDirectory, browser);
+            name = $"{browser} – {profileName}";
+        }
+
+        var pin = new PinnedApp
+        {
+            Name = name,
             Path = path,
-            Hidden = hidden
-        });
+            Aumid = info.Aumid,
+            ProfileDirectory = profileDirectory,
+            UserDataDirectory = userDataDirectory,
+            ProfileName = profileName
+        };
+
+        if (_config.Pinned.Any(p => string.Equals(p.Identity, pin.Identity,
+                StringComparison.OrdinalIgnoreCase)))
+            return;
+
+        _config.Pinned.Add(pin);
         _config.Save();
         _signature = "";
         RefreshApps(force: true);
@@ -1135,28 +1241,24 @@ public partial class MainWindow : Window
     private void Start_Click(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        CloseDrawer();
         Native.OpenStartMenu();
     }
 
     private void Start_RightClick(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        CloseDrawer();
         Native.OpenPowerUserMenu();
     }
 
     private void Clock_Click(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        CloseDrawer();
         Native.OpenNotificationCenter();
     }
 
     private void Battery_Click(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        CloseDrawer();
         try
         {
             Process.Start(new ProcessStartInfo("ms-settings:batterysaver") { UseShellExecute = true });
@@ -1184,14 +1286,12 @@ public partial class MainWindow : Window
     private void Wifi_Click(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        CloseDrawer();
         Native.OpenQuickSettings();
     }
 
     private void Volume_Click(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        CloseDrawer();
 
         if (VolumePopup.IsOpen)
         {
@@ -1235,14 +1335,12 @@ public partial class MainWindow : Window
     private void Language_Click(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        CloseDrawer();
         Native.SendWinKey(Native.VK_SPACE);
     }
 
     private void Language_RightClick(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        CloseDrawer();
 
         IntPtr foreground = Native.GetForegroundWindow();
         IntPtr currentHkl = Native.GetForegroundKeyboardLayout();
@@ -1285,51 +1383,6 @@ public partial class MainWindow : Window
         OpenMenu(menu);
     }
 
-    private void DrawerToggle_Click(object sender, MouseButtonEventArgs e)
-    {
-        e.Handled = true;
-
-        if (DrawerPopup.IsOpen)
-        {
-            DrawerPopup.IsOpen = false;
-            return;
-        }
-
-        OpenDrawer();
-    }
-
-    private void OpenDrawer()
-    {
-        CloseMenu();
-        _leftWasDown = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
-        DrawerPopup.HorizontalOffset = 0;
-        DrawerPopup.IsOpen = true;
-        CenterDrawer();
-        _popupWatchTimer?.Start();
-
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (DrawerPopup.IsOpen) CenterDrawer();
-        }, DispatcherPriority.Loaded);
-    }
-
-    private void CenterDrawer()
-    {
-        DrawerPanel.UpdateLayout();
-        double offset = (DockBar.ActualWidth - DrawerPanel.ActualWidth) / 2.0;
-        DrawerPopup.HorizontalOffset = Math.Max(0, offset);
-    }
-
-    private void CloseDrawer()
-    {
-        if (DrawerPopup.IsOpen)
-        {
-            DrawerPopup.IsOpen = false;
-        }
-
-        if (_openMenu == null) _popupWatchTimer?.Stop();
-    }
-
     private void OpenMenu(ContextMenu menu)
     {
         if (_openMenu is { IsOpen: true } previous && !ReferenceEquals(previous, menu))
@@ -1340,7 +1393,7 @@ public partial class MainWindow : Window
         menu.Closed += (_, _) =>
         {
             if (ReferenceEquals(_openMenu, menu)) _openMenu = null;
-            if (!DrawerPopup.IsOpen && _openMenu == null) _popupWatchTimer?.Stop();
+            if (_openMenu == null) _popupWatchTimer?.Stop();
         };
 
         menu.IsOpen = true;
@@ -1356,24 +1409,20 @@ public partial class MainWindow : Window
 
     private void WatchPopupClicks()
     {
+        if (_openMenu == null)
+        {
+            _popupWatchTimer?.Stop();
+            return;
+        }
+
         bool down = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
 
-        if (down && !_leftWasDown)
-        {
-            bool overMenu = IsCursorOverMenu();
-            bool overDock = IsCursorOver(DockBar);
-            bool overDrawer = DrawerPopup.IsOpen && IsCursorOver(DrawerPanel);
-
-            if (!overMenu) CloseMenu();
-
-            // Clique sobre o dock é mantido para permitir arrastar um ícone
-            // para dentro da gaveta; clique em qualquer outro lugar fecha.
-            if (!overDock && !overDrawer) CloseDrawer();
-        }
+        if (down && !_leftWasDown && !IsCursorOverMenu())
+            CloseMenu();
 
         _leftWasDown = down;
 
-        if (!DrawerPopup.IsOpen && _openMenu == null)
+        if (_openMenu == null)
             _popupWatchTimer?.Stop();
     }
 
@@ -1387,54 +1436,6 @@ public partial class MainWindow : Window
 
         Point origin = menu.PointToScreen(new Point(0, 0));
         return new Rect(origin, menu.RenderSize).Contains(point.X, point.Y);
-    }
-
-    private static bool IsCursorOver(FrameworkElement element)
-    {
-        if (element.ActualWidth <= 0 || element.ActualHeight <= 0) return false;
-        if (!Native.GetCursorPos(out Native.POINT point)) return false;
-
-        Point origin = element.PointToScreen(new Point(0, 0));
-        return new Rect(origin, element.RenderSize).Contains(point.X, point.Y);
-    }
-
-    private void Drawer_DragOver(object sender, DragEventArgs e)
-    {
-        if (e.Data.GetDataPresent(DockDragFormat))
-            e.Effects = DragDropEffects.Move;
-        else if (e.Data.GetDataPresent(DataFormats.FileDrop))
-            e.Effects = DragDropEffects.Copy;
-        else
-            e.Effects = DragDropEffects.None;
-
-        e.Handled = true;
-    }
-
-    private void Drawer_Drop(object sender, DragEventArgs e)
-    {
-        if (e.Data.GetData(DockDragFormat) is PinDragPayload payload)
-        {
-            if (payload.Kind is "hide" or "newhide")
-                HidePin(payload);
-
-            e.Handled = true;
-            return;
-        }
-
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
-        {
-            foreach (string file in files)
-            {
-                string ext = Path.GetExtension(file);
-                if (!ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase) &&
-                    !ext.Equals(".exe", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                AddPinFromFile(file, hidden: true);
-            }
-
-            e.Handled = true;
-        }
     }
 
     // ------------------------------------------------------------------
@@ -1659,7 +1660,6 @@ public partial class MainWindow : Window
     private void DockChrome_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        CloseDrawer();
 
         var menu = new ContextMenu
         {
@@ -1675,13 +1675,6 @@ public partial class MainWindow : Window
         var import = new MenuItem { Header = "Importar fixados da barra de tarefas" };
         import.Click += (_, _) => ImportTaskbarPins();
         menu.Items.Add(import);
-
-        if (_hiddenCount > 0)
-        {
-            var showAll = new MenuItem { Header = "Mostrar todos os ícones ocultos" };
-            showAll.Click += (_, _) => ShowAllHidden();
-            menu.Items.Add(showAll);
-        }
 
         menu.Items.Add(new Separator());
 
@@ -1750,33 +1743,15 @@ public partial class MainWindow : Window
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {
-        if (e.Data.GetDataPresent(DockDragFormat))
-            e.Effects = DragDropEffects.Move;
-        else if (e.Data.GetDataPresent(DataFormats.FileDrop))
-            e.Effects = DragDropEffects.Copy;
-        else
-            e.Effects = DragDropEffects.None;
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop)
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
 
         e.Handled = true;
     }
 
     private void Window_Drop(object sender, DragEventArgs e)
     {
-        if (e.Data.GetData(DockDragFormat) is PinDragPayload payload)
-        {
-            if (payload.Kind == "show" && !string.IsNullOrWhiteSpace(payload.Path))
-            {
-                PinnedApp? pin = _config.Pinned.FirstOrDefault(p =>
-                    string.Equals(p.Path, payload.Path, StringComparison.OrdinalIgnoreCase));
-
-                if (pin != null) ShowPin(pin);
-                CloseDrawer();
-            }
-
-            e.Handled = true;
-            return;
-        }
-
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] files) return;
 
         foreach (string file in files)

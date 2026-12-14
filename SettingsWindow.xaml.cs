@@ -85,14 +85,10 @@ public partial class SettingsWindow : Window
 
     public void RefreshPinCount()
     {
-        int hidden = _config.Pinned.Count(p => p.Hidden);
         int total = _dock.PinnedCount;
-
-        string text = total == 1 ? "1 aplicativo fixado" : $"{total} aplicativos fixados";
-        if (hidden > 0)
-            text += hidden == 1 ? " (1 na gaveta)" : $" ({hidden} na gaveta)";
-
-        PinsInfo.Text = text;
+        PinsInfo.Text = total == 1
+            ? "1 aplicativo fixado"
+            : $"{total} aplicativos fixados";
     }
 
     private void UpdateLabels()

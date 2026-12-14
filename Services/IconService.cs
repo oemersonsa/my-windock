@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -8,12 +9,17 @@ using System.Windows.Media.Imaging;
 namespace Dock.Services;
 
 /// <summary>
-/// Extrai ícones em alta resolução (256px) para que o redimensionamento no dock
-/// continue suave, sem serrilhado.
+/// Extrai ícones em alta resolução (256 px) para que o redimensionamento no dock
+/// continue suave. Também compõe o selo do perfil de navegadores Chromium.
 /// </summary>
 public sealed class IconService
 {
-    private readonly Dictionary<string, ImageSource?> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ImageSource> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _negativeCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ImageSource> _badgeCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _gate = new();
+
+    private const int BadgeSize = 256;
 
     public ImageSource? GetIcon(string? path, string? aumid = null, IntPtr windowFallback = default)
     {
@@ -23,33 +29,169 @@ public sealed class IconService
                 ? "path:" + path
                 : "hwnd:" + windowFallback;
 
-        if (_cache.TryGetValue(key, out ImageSource? cached)) return cached;
+        lock (_gate)
+        {
+            if (_cache.TryGetValue(key, out ImageSource? cached)) return cached;
+            if (_negativeCache.TryGetValue(key, out long retryAt) && Environment.TickCount64 < retryAt)
+                return null;
+        }
 
         ImageSource? icon = null;
+        ShortcutInfo? shortcut = null;
 
         if (!string.IsNullOrEmpty(aumid))
-            icon = FromShellItem("shell:AppsFolder\\" + aumid);
+            icon = FromAppsFolder(aumid);
 
         if (icon == null && !string.IsNullOrEmpty(path))
         {
-            icon = FromShellItem(path);
+            string trimmed = path.Trim().Trim('"');
 
-            if (icon == null && path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+            if (trimmed.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
             {
-                var target = ShortcutResolver.Resolve(path).TargetPath;
-                if (!string.IsNullOrEmpty(target) && File.Exists(target))
-                    icon = FromShellItem(target);
-            }
+                shortcut = ShortcutResolver.Resolve(trimmed);
 
-            if (icon == null)
-                icon = FromFileIcon(path);
+                // O próprio atalho carrega o ícone configurado pelo aplicativo,
+                // inclusive atalhos de aplicativos da Microsoft Store.
+                icon = FromShellItem(trimmed);
+                if (icon == null)
+                    icon = FromIconLocation(shortcut);
+                if (icon == null && !string.IsNullOrEmpty(shortcut.TargetPath) &&
+                    File.Exists(shortcut.TargetPath))
+                    icon = FromShellItem(shortcut.TargetPath);
+                if (icon == null && !string.IsNullOrEmpty(shortcut.TargetPath))
+                    icon = FromFileIcon(shortcut.TargetPath);
+                if (icon == null && !string.IsNullOrEmpty(shortcut.Aumid))
+                    icon = FromAppsFolder(shortcut.Aumid);
+                if (icon == null)
+                    icon = FromFileIcon(trimmed);
+            }
+            else
+            {
+                shortcut = ShortcutResolver.Resolve(trimmed);
+                icon = FromShellItem(trimmed);
+                if (icon == null) icon = FromIconLocation(shortcut);
+                if (icon == null) icon = FromFileIcon(trimmed);
+            }
         }
 
         if (icon == null && windowFallback != IntPtr.Zero)
             icon = FromWindow(windowFallback);
 
-        _cache[key] = icon;
+        // Alguns aplicativos empacotados só expõem o ícone depois que a janela
+        // está aberta; não guarde o fracasso para sempre.
+        lock (_gate)
+        {
+            if (icon != null)
+            {
+                _cache[key] = icon;
+                _negativeCache.Remove(key);
+            }
+            else
+            {
+                _negativeCache[key] = Environment.TickCount64 + 20_000;
+            }
+        }
+
         return icon;
+    }
+
+    /// <summary>Adiciona o selo circular com as iniciais do perfil.</summary>
+    public ImageSource? GetProfileBadge(
+        ImageSource? baseIcon, string? cacheKey, string badge, Color color)
+    {
+        if (baseIcon == null) return null;
+        if (string.IsNullOrWhiteSpace(badge))
+            return baseIcon;
+
+        string key = (cacheKey ?? baseIcon.GetHashCode().ToString(CultureInfo.InvariantCulture)) +
+                     "|" + badge + "|" + color;
+
+        lock (_gate)
+        {
+            if (_badgeCache.TryGetValue(key, out ImageSource? cached)) return cached;
+        }
+
+        try
+        {
+            var visual = new DrawingVisual();
+            using (DrawingContext context = visual.RenderOpen())
+            {
+                DrawUniform(context, baseIcon, BadgeSize, BadgeSize);
+
+                const double radius = 61;
+                var center = new Point(BadgeSize - radius - 7, BadgeSize - radius - 7);
+
+                // Aro escuro discreto + borda branca fina, como o selo da barra
+                // de tarefas do Windows, mas em uma escala mais limpa.
+                context.DrawEllipse(new SolidColorBrush(Color.FromArgb(190, 14, 15, 18)),
+                    null, center, radius + 6, radius + 6);
+                context.DrawEllipse(new SolidColorBrush(color),
+                    new Pen(new SolidColorBrush(Color.FromArgb(235, 255, 255, 255)), 5),
+                    center, radius, radius);
+
+                var typeface = new Typeface(new FontFamily("Segoe UI"),
+                    FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+
+                double fontSize = 92;
+                FormattedText text = CreateText(badge, typeface, fontSize, center);
+                while (text.Width > radius * 1.55 && fontSize > 40)
+                {
+                    fontSize -= 3;
+                    text = CreateText(badge, typeface, fontSize, center);
+                }
+
+                context.DrawText(text, new Point(center.X - text.Width / 2, center.Y - text.Height / 2));
+            }
+
+            var bitmap = new RenderTargetBitmap(BadgeSize, BadgeSize, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            bitmap.Freeze();
+
+            lock (_gate)
+            {
+                _badgeCache[key] = bitmap;
+            }
+            return bitmap;
+        }
+        catch
+        {
+            return baseIcon;
+        }
+    }
+
+    private static FormattedText CreateText(string text, Typeface typeface, double size, Point center) =>
+        new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            typeface, size, Brushes.White, 1.0)
+        {
+            // Left: a centralização é feita manualmente em GetProfileBadge
+            // (DrawText em center - tamanho/2). Com Center, o FormattedText
+            // já desenharia centrado na origem e o texto sairia deslocado.
+            TextAlignment = TextAlignment.Left
+        };
+
+    private static void DrawUniform(DrawingContext context, ImageSource source, double width, double height)
+    {
+        double sourceWidth = source.Width > 0 ? source.Width : width;
+        double sourceHeight = source.Height > 0 ? source.Height : height;
+        double scale = Math.Min(width / sourceWidth, height / sourceHeight);
+        double drawWidth = sourceWidth * scale;
+        double drawHeight = sourceHeight * scale;
+
+        context.DrawImage(source, new Rect(
+            (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight));
+    }
+
+    // -----------------------------------------------------------------
+    // Extração
+    // -----------------------------------------------------------------
+
+    private static ImageSource? FromAppsFolder(string aumid)
+    {
+        string parsingName = aumid.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
+            ? aumid
+            : "shell:AppsFolder\\" + aumid;
+
+        return FromShellItem(parsingName);
     }
 
     private static ImageSource? FromShellItem(string parsingName)
@@ -87,10 +229,49 @@ public sealed class IconService
         }
     }
 
+    private static ImageSource? FromIconLocation(ShortcutInfo? shortcut)
+    {
+        if (shortcut == null || string.IsNullOrWhiteSpace(shortcut.IconLocation)) return null;
+
+        string path = Environment.ExpandEnvironmentVariables(shortcut.IconLocation.Trim().Trim('"'));
+        path = path.TrimEnd(',');
+
+        try
+        {
+            if (!File.Exists(path)) return null;
+
+            uint extracted = ExtractIconEx(path, shortcut.IconIndex, out IntPtr large, out IntPtr small, 1);
+            if (extracted == 0) return null;
+
+            IntPtr handle = large != IntPtr.Zero ? large : small;
+            try
+            {
+                if (handle == IntPtr.Zero) return null;
+
+                var bitmap = Imaging.CreateBitmapSourceFromHIcon(
+                    handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                bitmap.Freeze();
+                return bitmap;
+            }
+            finally
+            {
+                if (large != IntPtr.Zero) DestroyIcon(large);
+                if (small != IntPtr.Zero && small != large) DestroyIcon(small);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static ImageSource? FromFileIcon(string path)
     {
         try
         {
+            path = path.Trim().Trim('"');
+            if (path.Length == 0) return null;
+
             var info = new SHFILEINFO();
             uint flags = SHGFI_ICON | SHGFI_LARGEICON;
             uint attributes = 0;
@@ -104,7 +285,26 @@ public sealed class IconService
             IntPtr result = SHGetFileInfo(path, attributes, ref info,
                 (uint)Marshal.SizeOf<SHFILEINFO>(), flags);
 
-            if (result == IntPtr.Zero || info.hIcon == IntPtr.Zero) return null;
+            if (result == IntPtr.Zero || info.hIcon == IntPtr.Zero)
+            {
+                uint extracted = ExtractIconEx(path, 0, out IntPtr large, out IntPtr small, 1);
+                if (extracted == 0) return null;
+
+                IntPtr handle = large != IntPtr.Zero ? large : small;
+                try
+                {
+                    if (handle == IntPtr.Zero) return null;
+                    var icon = Imaging.CreateBitmapSourceFromHIcon(
+                        handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                    icon.Freeze();
+                    return icon;
+                }
+                finally
+                {
+                    if (large != IntPtr.Zero) DestroyIcon(large);
+                    if (small != IntPtr.Zero && small != large) DestroyIcon(small);
+                }
+            }
 
             try
             {
@@ -190,6 +390,10 @@ public sealed class IconService
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SHGetFileInfo(
         string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint ExtractIconEx(
+        string lpszFile, int nIconIndex, out IntPtr phiconLarge, out IntPtr phiconSmall, uint nIcons);
 
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr hObject);

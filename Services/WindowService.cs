@@ -4,7 +4,7 @@ using Dock.Models;
 
 namespace Dock.Services;
 
-/// <summary>Enumera janelas de nível superior e agrupa por aplicativo.</summary>
+/// <summary>Enumera janelas de nível superior e agrupa por aplicativo/perfil.</summary>
 public sealed class WindowService
 {
     private readonly int _ownPid = Environment.ProcessId;
@@ -51,28 +51,58 @@ public sealed class WindowService
                 processCache[window.ProcessId] = info;
             }
 
-            bool perWindow = IsPerWindowApp(info.ExePath);
+            // O perfil é resolvido por janela e nunca entra no cache por PID:
+            // o mesmo processo do Chrome pode hospedar janelas de perfis
+            // diferentes, e cachear o perfil da primeira janela enumerada
+            // unificava todas em um único ícone.
+            BrowserProfile? profile = info.CommandLineProfile;
+            if (BrowserProfileService.IsSupportedBrowser(info.ExePath))
+            {
+                profile = BrowserWindowProfile.TryGet(
+                    window.Handle, info.Pid, info.ExePath, info.CommandLine) ?? profile;
+            }
 
-            string key = perWindow
-                ? "hwnd:" + window.Handle.ToInt64()
-                : !string.IsNullOrEmpty(info.ExePath)
+            string key;
+            string name;
+
+            if (profile != null)
+            {
+                // Cada perfil do navegador é um aplicativo independente, mesmo
+                // que várias janelas do mesmo perfil estejam abertas.
+                key = "profile:" + (info.ExePath ?? profile.Browser).ToLowerInvariant() +
+                      "|" + profile.UserDataDirectory.ToLowerInvariant() +
+                      "|" + profile.Directory.ToLowerInvariant();
+
+                name = $"{profile.Browser} – {profile.DisplayName}";
+            }
+            else if (IsPerWindowApp(info.ExePath))
+            {
+                // Sem perfil identificável (navegador antigo/atípico): mantenha
+                // cada janela separada para nunca misturar perfis diferentes.
+                key = "hwnd:" + window.Handle.ToInt64();
+                name = !string.IsNullOrWhiteSpace(window.Title) ? TrimTitle(window.Title) : info.Name;
+            }
+            else
+            {
+                key = !string.IsNullOrEmpty(info.ExePath)
                     ? "exe:" + info.ExePath.ToLowerInvariant()
                     : !string.IsNullOrEmpty(info.Aumid)
                         ? "aumid:" + info.Aumid.ToLowerInvariant()
                         : "pid:" + info.Pid;
+                name = info.Name;
+            }
 
             if (!byKey.TryGetValue(key, out RunningApp? app))
             {
                 app = new RunningApp
                 {
                     Key = key,
-                    // Navegadores com perfis: cada janela é um item separado e o
-                    // título ajuda a diferenciar os perfis no dock.
-                    Name = perWindow && !string.IsNullOrWhiteSpace(window.Title)
-                        ? TrimTitle(window.Title)
-                        : info.Name,
+                    Name = name,
                     ExePath = info.ExePath,
-                    Aumid = info.Aumid
+                    Aumid = info.Aumid,
+                    ProfileDirectory = profile?.Directory,
+                    UserDataDirectory = profile?.UserDataDirectory,
+                    ProfileName = profile?.DisplayName
                 };
                 byKey[key] = app;
                 apps.Add(app);
@@ -92,19 +122,9 @@ public sealed class WindowService
 
     /// <summary>
     /// Navegadores que hospedam perfis diferentes no mesmo executável não devem
-    /// ser agrupados: cada janela passa a ter seu próprio ícone.
+    /// ser agrupados quando o perfil não pôde ser identificado.
     /// </summary>
-    public static bool IsPerWindowApp(string? exePath)
-    {
-        if (string.IsNullOrWhiteSpace(exePath)) return false;
-
-        string file = Path.GetFileName(exePath);
-        return file.Equals("chrome.exe", StringComparison.OrdinalIgnoreCase) ||
-               file.Equals("msedge.exe", StringComparison.OrdinalIgnoreCase) ||
-               file.Equals("brave.exe", StringComparison.OrdinalIgnoreCase) ||
-               file.Equals("vivaldi.exe", StringComparison.OrdinalIgnoreCase) ||
-               file.Equals("opera.exe", StringComparison.OrdinalIgnoreCase);
-    }
+    public static bool IsPerWindowApp(string? exePath) => BrowserProfileService.IsSupportedBrowser(exePath);
 
     private bool TryGetWindow(IntPtr hwnd, out AppWindow? window)
     {
@@ -155,7 +175,14 @@ public sealed class WindowService
         }
 
         string? aumid = Native.GetAumid(pid);
-        return new ProcessInfo(pid, exe, aumid, GetDisplayName(exe, aumid));
+        string? commandLine = ProcessCommandLine.TryGet(pid);
+
+        // Apenas o perfil da linha de comando entra aqui (vai para o cache por
+        // PID). O perfil real de cada janela é resolvido em GetRunningApps.
+        BrowserProfile? commandLineProfile = BrowserProfileService.Resolve(exe, commandLine);
+
+        return new ProcessInfo(pid, exe, aumid, GetDisplayName(exe, aumid),
+            commandLineProfile, commandLine);
     }
 
     private static int FindHostedProcess(IntPtr hwnd, int hostPid)
@@ -213,5 +240,7 @@ public sealed class WindowService
         return "Aplicativo";
     }
 
-    private readonly record struct ProcessInfo(int Pid, string? ExePath, string? Aumid, string Name);
+    private readonly record struct ProcessInfo(
+        int Pid, string? ExePath, string? Aumid, string Name,
+        BrowserProfile? CommandLineProfile, string? CommandLine);
 }

@@ -372,17 +372,26 @@ internal static class Native
     // Bateria
     // ---------------------------------------------------------------------
 
-    public readonly record struct BatteryInfo(bool Available, int Percent, bool Charging, bool OnAc);
+    public readonly record struct BatteryInfo(
+        bool Available, int Percent, bool Charging, bool OnAc, bool Full, bool Unknown);
 
     public static BatteryInfo GetBattery()
     {
         var status = new SYSTEM_POWER_STATUS();
         if (!GetSystemPowerStatus(ref status))
-            return new BatteryInfo(false, 0, false, false);
+            return new BatteryInfo(false, 0, false, false, false, true);
 
-        bool available = status.BatteryFlag != 128 && status.BatteryLifePercent != 255;
+        // BatteryFlag 128 = computador sem bateria; 255 = estado desconhecido.
+        bool noBattery = status.BatteryFlag == 128;
+        bool unknown = !noBattery &&
+            (status.BatteryLifePercent == 255 || status.BatteryFlag == 255 || status.ACLineStatus == 255);
+        bool available = !noBattery;
         bool charging = (status.BatteryFlag & 8) != 0;
-        return new BatteryInfo(available, status.BatteryLifePercent, charging, status.ACLineStatus == 1);
+        bool onAc = status.ACLineStatus == 1;
+        int percent = status.BatteryLifePercent == 255 ? 0 : status.BatteryLifePercent;
+        bool full = onAc && !charging && !unknown && percent >= 100;
+
+        return new BatteryInfo(available, percent, charging, onAc, full, unknown);
     }
 
     // ---------------------------------------------------------------------
@@ -439,6 +448,15 @@ internal static class Native
 
     [DllImport("user32.dll")]
     public static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    public static extern void mouse_event(
+        uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+
+    public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+    public const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    public const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    public const uint MOUSEEVENTF_RIGHTUP = 0x0010;
 
     // ---------------------------------------------------------------------
     // Área de trabalho: janelas maximizadas param acima do dock

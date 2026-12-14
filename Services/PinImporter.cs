@@ -23,10 +23,26 @@ public static class PinImporter
                              .OrderBy(f => Path.GetFileName(f), StringComparer.CurrentCultureIgnoreCase))
                 {
                     if (!seen.Add(file)) continue;
+
+                    ShortcutInfo info = ShortcutResolver.Resolve(file);
+                    BrowserProfile? profile = !string.IsNullOrWhiteSpace(info.TargetPath)
+                        ? BrowserProfileService.Resolve(info.TargetPath, info.Arguments)
+                        : null;
+
+                    string name = Path.GetFileNameWithoutExtension(file);
+                    if (profile != null)
+                        name = $"{profile.Browser} – {profile.DisplayName}";
+
                     result.Add(new PinnedApp
                     {
-                        Name = Path.GetFileNameWithoutExtension(file),
-                        Path = file
+                        Name = name,
+                        Path = file,
+                        Aumid = info.Aumid,
+                        ProfileDirectory = profile?.Directory ??
+                                           BrowserProfileService.ProfileDirectoryFromArguments(info.Arguments),
+                        UserDataDirectory = profile?.UserDataDirectory ??
+                                            BrowserProfileService.UserDataDirectoryFromArguments(info.Arguments),
+                        ProfileName = profile?.DisplayName
                     });
                 }
             }
@@ -59,7 +75,11 @@ public static class PinImporter
                 @"Microsoft\Edge\Application\msedge.exe"));
 
         if (browser != null)
-            pins.Add(new PinnedApp { Name = Path.GetFileNameWithoutExtension(browser), Path = browser });
+            pins.Add(new PinnedApp
+            {
+                Name = BrowserProfileService.BrowserDisplayName(browser),
+                Path = browser
+            });
 
         string notepad = Path.Combine(windows, "System32", "notepad.exe");
         if (File.Exists(notepad))

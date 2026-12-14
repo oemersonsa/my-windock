@@ -46,8 +46,9 @@ public sealed class IconSlot : Grid
             Width = iconSize,
             Height = iconSize,
             HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 2, 0, 0),
+            // Centrado no slot: alinhado ao centro da barra junto com os
+            // demais elementos (o indicador fica na margem inferior do slot).
+            VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
             RenderTransformOrigin = new Point(0.5, 1)
         };

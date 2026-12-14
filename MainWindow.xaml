@@ -60,7 +60,7 @@
               MouseMove="DockChrome_MouseMove"
               MouseLeave="DockChrome_MouseLeave">
 
-            <Grid Margin="7,0,7,3">
+            <Grid x:Name="DockRowHost" Margin="7,0,7,10">
                 <StackPanel x:Name="DockRow"
                             Orientation="Horizontal"
                             VerticalAlignment="Bottom"
@@ -70,6 +70,7 @@
                         <Grid x:Name="StartSlot"
                               Width="42"
                               Height="46"
+                              VerticalAlignment="Center"
                               Background="Transparent"
                               Cursor="Hand"
                               ToolTip="Menu Iniciar"
@@ -80,7 +81,7 @@
                                 <ScaleTransform x:Name="StartScale" ScaleX="1" ScaleY="1" />
                             </Grid.RenderTransform>
                             <Grid.RenderTransformOrigin>0.5,1</Grid.RenderTransformOrigin>
-                            <Viewbox Width="21" Height="21"
+                            <Viewbox x:Name="StartIcon" Width="21" Height="21"
                                      HorizontalAlignment="Center"
                                      VerticalAlignment="Center">
                                 <Grid Width="24" Height="24">
@@ -108,44 +109,6 @@
                                     Orientation="Horizontal"
                                     VerticalAlignment="Center" />
 
-                        <!-- Gaveta de ícones ocultos -->
-                        <Grid x:Name="DrawerToggle"
-                              Width="28"
-                              Height="46"
-                              Background="Transparent"
-                              Cursor="Hand"
-                              ToolTip="Ícones ocultos (arraste um ícone para cá)"
-                              ToolTipService.InitialShowDelay="380"
-                              MouseLeftButtonUp="DrawerToggle_Click">
-                            <Viewbox Width="13" Height="13"
-                                     HorizontalAlignment="Center"
-                                     VerticalAlignment="Center">
-                                <Path Data="M4,14 L12,6 L20,14"
-                                      Stroke="#D9FFFFFF"
-                                      StrokeThickness="2.2"
-                                      StrokeStartLineCap="Round"
-                                      StrokeEndLineCap="Round" />
-                            </Viewbox>
-                            <Border x:Name="DrawerBadge"
-                                    HorizontalAlignment="Right"
-                                    VerticalAlignment="Top"
-                                    Margin="0,5,1,0"
-                                    MinWidth="14"
-                                    Height="14"
-                                    CornerRadius="7"
-                                    Background="#3B82F6"
-                                    Visibility="Collapsed">
-                                <TextBlock x:Name="DrawerBadgeText"
-                                           Text="0"
-                                           FontSize="8.5"
-                                           FontWeight="Bold"
-                                           Foreground="White"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center"
-                                           Margin="3,0" />
-                            </Border>
-                        </Grid>
-
                         <Border x:Name="SysSeparator"
                                 Width="1" Height="22" Background="#26FFFFFF"
                                 Margin="8,0,7,0" VerticalAlignment="Center" />
@@ -161,10 +124,18 @@
                                   Cursor="Hand"
                                   ToolTip="Rede"
                                   MouseLeftButtonUp="Wifi_Click">
-                                <Viewbox Width="17" Height="17" VerticalAlignment="Center">
-                                    <Path x:Name="WifiIcon"
-                                          Fill="#D9FFFFFF"
-                                          Data="M12,21 L15.6,16.2 C14.6,15.3 13.4,14.8 12,14.8 C10.6,14.8 9.4,15.3 8.4,16.2 Z M12,3 C7.95,3 4.21,4.34 1.2,6.6 L3,9 C5.5,7.13 8.6,6 12,6 C15.4,6 18.5,7.13 21,9 L22.8,6.6 C19.8,4.34 16.05,3 12,3 M12,10 C9.5,10 7.2,10.9 5.4,12.4 L7.2,14.8 C8.6,13.7 10.2,13 12,13 C13.8,13 15.4,13.7 16.8,14.8 L18.6,12.4 C16.8,10.9 14.5,10 12,10 Z" />
+                                <Viewbox Width="18" Height="18" VerticalAlignment="Center">
+                                    <Grid x:Name="WifiIcon" Width="24" Height="24">
+                                        <Path Stroke="#E6FFFFFF"
+                                              StrokeThickness="1.9"
+                                              Fill="Transparent"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"
+                                              Data="M4.6,9.8 A11,11 0 0 1 19.4,9.8 M7.6,13.2 A6.8,6.8 0 0 1 16.4,13.2" />
+                                        <Ellipse Width="2.6" Height="2.6" Fill="#E6FFFFFF"
+                                                 HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                 Margin="0,6.4,0,0" />
+                                    </Grid>
                                 </Viewbox>
                             </Grid>
 
@@ -174,17 +145,17 @@
                                   Cursor="Hand"
                                   ToolTip="Volume"
                                   MouseLeftButtonUp="Volume_Click">
-                                <Viewbox Width="16" Height="16" VerticalAlignment="Center">
-                                    <Grid Width="20" Height="20">
-                                        <Path Fill="#D9FFFFFF"
-                                              Data="M3,7.5 V12.5 H6.2 L10,16 V4 L6.2,7.5 Z" />
+                                <Viewbox Width="18" Height="18" VerticalAlignment="Center">
+                                    <Grid Width="24" Height="24">
+                                        <Path Fill="#E6FFFFFF"
+                                              Data="M3.5,9.8 V14.2 H7 L11.5,18 V6 L7,9.8 Z" />
                                         <Path x:Name="VolumeWaves"
-                                              Stroke="#D9FFFFFF"
-                                              StrokeThickness="1.6"
+                                              Stroke="#E6FFFFFF"
+                                              StrokeThickness="1.7"
                                               Fill="Transparent"
                                               StrokeStartLineCap="Round"
                                               StrokeEndLineCap="Round"
-                                              Data="M13,7.2 A4.4,4.4 0 0 1 13,12.8 M15.6,4.9 A8,8 0 0 1 15.6,15.1" />
+                                              Data="M15,9.2 A4.2,4.2 0 0 1 15,14.8 M17.6,6.4 A8,8 0 0 1 17.6,17.6" />
                                     </Grid>
                                 </Viewbox>
                             </Grid>
@@ -212,33 +183,79 @@
                                   Cursor="Hand"
                                   ToolTip="Bateria"
                                   MouseLeftButtonUp="Battery_Click">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Grid Width="29" Height="17" VerticalAlignment="Center">
                                     <Border x:Name="BatteryBody"
-                                            Width="21" Height="11"
-                                            CornerRadius="2.5"
+                                            Width="23" Height="11.5"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            CornerRadius="3"
                                             BorderBrush="#D9FFFFFF"
-                                            BorderThickness="1.3"
-                                            Padding="1.5">
+                                            BorderThickness="1.1"
+                                            Padding="1.6"
+                                            SnapsToDevicePixels="True">
                                         <Border x:Name="BatteryFill"
-                                                Height="5" Width="12"
+                                                Height="6.1" Width="12"
                                                 Background="#D9FFFFFF"
                                                 CornerRadius="1"
-                                                HorizontalAlignment="Left" />
+                                                HorizontalAlignment="Left"
+                                                SnapsToDevicePixels="True" />
                                     </Border>
-                                    <Border Width="2" Height="4.5"
+
+                                    <Border Width="2" Height="5"
                                             Background="#D9FFFFFF"
                                             CornerRadius="0,1,1,0"
-                                            Margin="1,0,0,0"
-                                            VerticalAlignment="Center" />
-                                    <TextBlock x:Name="BatteryText"
-                                               Text="100%"
-                                               MinWidth="30"
-                                               TextAlignment="Right"
-                                               FontSize="10.5"
-                                               Foreground="#C9FFFFFF"
-                                               Margin="6,0,0,0"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            Margin="23.2,0,0,0" />
+
+                                    <!-- Raio: carregando -->
+                                    <Border x:Name="BatteryBoltBadge"
+                                            Width="10" Height="10"
+                                            CornerRadius="5"
+                                            Background="#E61A1B1F"
+                                            BorderBrush="#B3FFFFFF"
+                                            BorderThickness="0.75"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Bottom"
+                                            Margin="0,0,-0.5,-2"
+                                            Visibility="Collapsed">
+                                        <Viewbox Margin="2">
+                                            <Path Data="M5.9,0.6 L2.1,5.8 H4.6 L3.7,9.4 L7.9,3.9 H5.3 Z"
+                                                  Fill="#F5FFFFFF" />
+                                        </Viewbox>
+                                    </Border>
+
+                                    <!-- Tomada: na energia, sem carregar -->
+                                    <Border x:Name="BatteryAcBadge"
+                                            Width="10" Height="10"
+                                            CornerRadius="5"
+                                            Background="#E61A1B1F"
+                                            BorderBrush="#B3FFFFFF"
+                                            BorderThickness="0.75"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Bottom"
+                                            Margin="0,0,-0.5,-2"
+                                            Visibility="Collapsed">
+                                        <Viewbox Margin="1.7">
+                                            <Path Data="M2.4,0.6 V2.7 M6.6,0.6 V2.7 M1.1,2.7 H7.9 V4.6 C7.9,6.6 6.4,8.1 4.5,8.1 C2.6,8.1 1.1,6.6 1.1,4.6 Z M4.5,8.1 V9.6"
+                                                  Stroke="#F5FFFFFF"
+                                                  StrokeThickness="1.05"
+                                                  StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round"
+                                                  StrokeLineJoin="Round" />
+                                        </Viewbox>
+                                    </Border>
+
+                                    <TextBlock x:Name="BatteryUnknownText"
+                                               Text="?"
+                                               FontSize="9"
+                                               FontWeight="SemiBold"
+                                               Foreground="#B3FFFFFF"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               Margin="-3,0,0,0"
+                                               Visibility="Collapsed" />
+                                </Grid>
                             </Grid>
 
                             <Grid x:Name="ClockBlock"
@@ -250,14 +267,14 @@
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock x:Name="ClockText"
                                                Text="00:00"
-                                               FontSize="12"
+                                               FontSize="14"
                                                FontWeight="SemiBold"
                                                Foreground="#F5FFFFFF"
                                                HorizontalAlignment="Right"
                                                Typography.NumeralAlignment="Tabular" />
                                     <TextBlock x:Name="DateText"
                                                Text="qua, 01/01"
-                                               FontSize="9"
+                                               FontSize="10"
                                                Foreground="#96FFFFFF"
                                                HorizontalAlignment="Right"
                                                Margin="0,1,0,0" />
@@ -309,55 +326,5 @@
             </Border>
         </Popup>
 
-        <!-- Gaveta de ícones ocultos -->
-        <Popup x:Name="DrawerPopup"
-               PlacementTarget="{Binding ElementName=DockChrome}"
-               Placement="Top"
-               VerticalOffset="-6"
-               AllowsTransparency="True"
-               StaysOpen="True"
-               PopupAnimation="Fade">
-            <Border x:Name="DrawerPanel"
-                    Background="#F016161A"
-                    CornerRadius="14"
-                    BorderBrush="#2EFFFFFF"
-                    BorderThickness="1"
-                    Padding="12,10,12,8"
-                    MinWidth="210"
-                    MaxWidth="720"
-                    Margin="0,0,0,8"
-                    AllowDrop="True"
-                    DragOver="Drawer_DragOver"
-                    Drop="Drawer_Drop">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="22" ShadowDepth="3" Opacity="0.55" Color="#000000" />
-                </Border.Effect>
-                <StackPanel>
-                    <Grid Margin="2,0,2,8">
-                        <TextBlock Text="Ícones ocultos"
-                                   FontSize="10.5"
-                                   Foreground="#8E9199" />
-                        <TextBlock x:Name="DrawerCount"
-                                   HorizontalAlignment="Right"
-                                   FontSize="10.5"
-                                   Foreground="#5F636B"
-                                   Text="0" />
-                    </Grid>
-                    <ScrollViewer MaxHeight="148"
-                                  VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Disabled">
-                        <WrapPanel x:Name="DrawerRow"
-                                   Orientation="Horizontal"
-                                   MinHeight="34" />
-                    </ScrollViewer>
-                    <TextBlock x:Name="DrawerHint"
-                               Text="Arraste ícones do dock para cá para ocultá-los; arraste-os daqui para o dock para mostrá-los."
-                               FontSize="10"
-                               Foreground="#6E727A"
-                               Margin="2,8,0,0"
-                               TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
-        </Popup>
     </Grid>
 </Window>

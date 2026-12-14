@@ -11,15 +11,15 @@ Um dock no estilo do macOS para Windows 11, feito em WPF (.NET 10). Ele substitu
 - **Magnificação estilo macOS**: ao passar o mouse, o ícone sob o cursor cresce até 1,65x e os vizinhos crescem proporcionalmente, com interpolação por cosseno, mola suave e origem no centro-inferior. A fileira se redistribui sem sobreposição e todos voltam ao tamanho normal quando o cursor sai.
 - **Toque de clique**: um salto curto e discreto confirma o clique, sem interferir na magnificação.
 - **Aplicativos fixados + janelas abertas**: os fixados aparecem primeiro, na ordem escolhida; os demais aplicativos entram automaticamente conforme são abertos.
-- **Navegadores com perfis separados**: cada janela do Chrome, Edge, Brave, Vivaldi e Opera vira um ícone próprio, com o título da janela no tooltip — perfis diferentes não são mais agrupados.
-- **Gaveta de ícones ocultos**: o botão de seta abre uma gaveta com os fixados que você escondeu; ao começar a arrastar um ícone, ela abre sozinha. Arraste um ícone do dock para a gaveta para ocultá-lo e arraste-o de volta para mostrá-lo.
+- **Navegadores com perfis separados**: cada perfil do Chrome, Edge, Brave, Vivaldi e Opera vira um ícone próprio, com um selo circular com as iniciais e a cor do perfil. Várias janelas do mesmo perfil são agrupadas; perfis diferentes permanecem separados mesmo com o navegador já aberto. Clique com o botão direito em um perfil para fixá-lo no dock: o item fixado reabre exatamente aquele perfil (`--profile-directory` / `--user-data-dir`).
+- **Aplicativos da Microsoft Store**: o dock guarda o AppUserModelID (AUMID) além do caminho. Assim, WhatsApp, Terminal e outros aplicativos empacotados continuam fixados, abrem pela identidade do pacote e mantêm o ícone mesmo depois de uma atualização do aplicativo.
 - **Menu Iniciar** integrado (clique no ícone de quadrados) e **menu de energia** (Win+X) com o botão direito.
-- **Área de sistema**: Wi-Fi com nome da rede e sinal, volume com controle deslizante, idioma do teclado, bateria com percentual e cor por estado, hora e data. Clique na hora abre as notificações/calendário; clique na bateria abre a economia de bateria.
+- **Área de sistema**: Wi-Fi com nome da rede e sinal, volume com controle deslizante, idioma do teclado, bateria com ícone refinado (carregando, na tomada, cheia, descarregando ou desconhecida — sem percentual numérico), hora e data. Clique na hora abre as notificações/calendário; clique na bateria abre a economia de bateria.
 - **Menus do sistema**: clique no Wi-Fi abre as configurações rápidas (Win+A); clique no volume abre o controle de volume; clique no idioma alterna o teclado (Win+Espaço) e o botão direito lista os layouts instalados, diferenciando variantes como ABNT e ABNT2.
 - **Substitui a barra de tarefas**: oculta a barra do Windows (com restauração automática de segurança) ou convive com ela, se você preferir.
 - **Janelas acima do dock**: opcionalmente, janelas maximizadas param acima do dock, como acontecia com a barra de tarefas. Ao ativar a opção, maximize a janela de novo (Win+↑) para que ela se ajuste.
 - **Auto-ocultar em tela cheia**: o dock desaparece em jogos, vídeos e apresentações.
-- **Arrastar e soltar**: arraste um `.exe` ou `.lnk` para cima do dock para fixar; para a gaveta, para já entrar oculto.
+- **Arrastar e soltar**: arraste um `.exe` ou `.lnk` para cima do dock para fixar.
 - **Configurações em português**, acessíveis pelo menu do dock.
 
 ## Como executar
@@ -72,12 +72,10 @@ Para importar de novo ou trocar a lista, clique com o botão direito no fundo do
 | Clique esquerdo em um app fechado | Abre o aplicativo. |
 | Clique esquerdo em um app ativo | Minimiza todas as janelas dele. |
 | Clique esquerdo em um app em segundo plano | Traz a janela mais recente para frente. |
-| Clique com o botão direito em um app | Lista de janelas, nova janela, fixar/remover, mover, ocultar na gaveta e fechar tudo. |
+| Clique com o botão direito em um app | Lista de janelas, nova janela, fixar/remover, mover e fechar tudo. |
 | Clique do meio em um app | Abre uma nova instância. |
 | Botão direito no fundo do dock | Configurações, importar fixados, ocultar barra, menu de energia e sair. |
-| Arrastar `.exe` / `.lnk` para o dock | Fixa o aplicativo (copiando o atalho). |
-| Arrastar um ícone do dock para a gaveta | Oculta o ícone do dock. |
-| Arrastar um ícone da gaveta para o dock | Volta a mostrar o ícone. |
+| Arrastar `.exe` / `.lnk` para o dock | Fixa o aplicativo. |
 | Clique no Wi-Fi | Abre as configurações rápidas do Windows (redes). |
 | Clique no volume | Abre o controle de volume (arraste ou use Silenciar). |
 | Clique no idioma | Alterna o teclado (Win+Espaço). Botão direito lista os layouts. |
@@ -136,7 +134,7 @@ Se algo der errado e a barra continuar oculta, execute o Gerenciador de Tarefas 
 ## Limitações conhecidas
 
 - O dock é exibido apenas no monitor principal.
-- Os ícones da bandeja de terceiros (ao lado do relógio) não são espelhados; a área de sistema mostra Wi-Fi, volume, idioma, bateria, hora e data.
+- Os ícones da área de notificação do Windows (bandeja) não são espelhados no dock; a área de sistema mostra apenas Wi-Fi, volume, idioma, bateria, hora e data.
 - Ocultar a barra do Windows é feito via API não oficial (`ShowWindow` em `Shell_TrayWnd`). Atualizações do Windows podem mudar esse comportamento.
 - O Wi-Fi usa a API WLAN; o nome da rede só aparece se a localização do Windows estiver permitida. Sem essa permissão, o ícone mostra apenas se há conexão.
 - O Menu Iniciar é aberto simulando a tecla Windows; o menu em si continua sendo o do Windows 11.
@@ -148,11 +146,12 @@ Se algo der errado e a barra continuar oculta, execute o Gerenciador de Tarefas 
 Dock.csproj              projeto WPF (.NET 10)
 app.manifest             DPI por monitor (PerMonitorV2)
 App.xaml / App.xaml.cs   inicialização, instância única e watchdog
-MainWindow.xaml(.cs)     dock: layout, cliques, gaveta e popups
+MainWindow.xaml(.cs)     dock: layout, cliques e popups
 SettingsWindow.xaml(.cs) janela de configurações
 Native.cs                interop Win32 (janelas, barra, área útil, bateria, teclado, tema)
 Controls/IconSlot.cs     controle de cada ícone (estado, salto e transformações)
-Services/                configuração, magnificação, atalhos, ícones, janelas, áudio, Wi-Fi, teclado, startup
+Services/                configuração, magnificação, atalhos, ícones, perfis de navegador,
+                         janelas, áudio, Wi-Fi, teclado, startup
 Themes/Controls.xaml     estilos escuros de menus, sliders, botões e toggles
 Models/DockModels.cs     modelos de dados
 ```

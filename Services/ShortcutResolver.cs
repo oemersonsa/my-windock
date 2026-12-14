@@ -1,12 +1,18 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Dock.Services;
 
-public sealed record ShortcutInfo(string? TargetPath, string? Arguments, string? Aumid);
+public sealed record ShortcutInfo(
+    string? TargetPath,
+    string? Arguments,
+    string? Aumid,
+    string? IconLocation = null,
+    int IconIndex = 0);
 
-/// <summary>Resolve atalhos .lnk (destino, argumentos e AppUserModelID).</summary>
+/// <summary>Resolve atalhos .lnk (destino, argumentos, ícone e AppUserModelID).</summary>
 public static class ShortcutResolver
 {
     private static readonly Dictionary<string, ShortcutInfo> Cache = new(StringComparer.OrdinalIgnoreCase);
@@ -49,13 +55,19 @@ public static class ShortcutResolver
             var arguments = new StringBuilder(1024);
             link.GetArguments(arguments, arguments.Capacity);
 
+            var iconLocation = new StringBuilder(1024);
+            link.GetIconLocation(iconLocation, iconLocation.Capacity, out int iconIndex);
+
             string targetPath = target.ToString();
             string args = arguments.ToString();
+            string iconPath = iconLocation.ToString();
 
             return new ShortcutInfo(
                 string.IsNullOrEmpty(targetPath) ? null : targetPath,
                 string.IsNullOrEmpty(args) ? null : args,
-                ExtractAumid(targetPath, args));
+                ReadAumid(path) ?? ExtractAumid(targetPath, args),
+                string.IsNullOrEmpty(iconPath) ? null : iconPath,
+                iconIndex);
         }
         catch
         {
@@ -74,6 +86,49 @@ public static class ShortcutResolver
 
         match = Regex.Match(target ?? "", @"shell:AppsFolder\\([^\s""']+)", RegexOptions.IgnoreCase);
         return match.Success ? match.Groups[1].Value.Trim() : null;
+    }
+
+    /// <summary>
+    /// Lê System.AppUserModel.ID do próprio .lnk. Atalhos de aplicativos da
+    /// Microsoft Store guardam a identidade do pacote nessa propriedade.
+    /// </summary>
+    private static string? ReadAumid(string path)
+    {
+        object? storeObject = null;
+        try
+        {
+            Guid iid = typeof(IPropertyStore).GUID;
+            int hr = SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, 0, ref iid, out storeObject);
+            if (hr != 0 || storeObject is not IPropertyStore store) return null;
+
+            var key = new PropertyKey
+            {
+                FormatId = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),
+                PropertyId = 5 // System.AppUserModel.ID
+            };
+
+            store.GetValue(ref key, out PropVariant value);
+            try
+            {
+                if (value.VarType != 31 /* VT_LPWSTR */ || value.Pointer == IntPtr.Zero)
+                    return null;
+
+                string text = Marshal.PtrToStringUni(value.Pointer)?.Trim() ?? "";
+                return string.IsNullOrWhiteSpace(text) ? null : text;
+            }
+            finally
+            {
+                PropVariantClear(ref value);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (storeObject != null) Marshal.ReleaseComObject(storeObject);
+        }
     }
 
     // -----------------------------------------------------------------
@@ -125,6 +180,49 @@ public static class ShortcutResolver
         void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);
         void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);
     }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct PropertyKey
+    {
+        public Guid FormatId;
+        public uint PropertyId;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct PropVariant
+    {
+        [FieldOffset(0)] public ushort VarType;
+
+        // A união do PROPVARIANT começa no deslocamento 8 tanto em x86 quanto
+        // em x64. O tamanho explícito evita corrupção quando o COM escreve o
+        // valor completo (por exemplo, DECIMAL).
+        [FieldOffset(8)] public IntPtr Pointer;
+
+        [FieldOffset(8)] public long LongValue;
+    }
+
+    [ComImport]
+    [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore
+    {
+        void GetCount(out uint propertyCount);
+        void GetAt(uint propertyIndex, out PropertyKey key);
+        void GetValue(ref PropertyKey key, out PropVariant value);
+        void SetValue(ref PropertyKey key, ref PropVariant value);
+        void Commit();
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+    private static extern int SHGetPropertyStoreFromParsingName(
+        [MarshalAs(UnmanagedType.LPWStr)] string pszPath,
+        IntPtr pbc,
+        uint flags,
+        ref Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out object? ppv);
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PropVariant pvar);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Size = 592)]
     private struct Win32FindData

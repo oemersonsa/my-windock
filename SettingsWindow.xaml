@@ -113,6 +113,12 @@
                           Style="{StaticResource DockToggle}"
                           Margin="0,8,0,0" />
 
+                <TextBlock Text="Cada perfil de navegador em execução é um ícone próprio, com selo de iniciais; fixe um perfil pelo menu dele para reabri-lo depois."
+                           Foreground="#747780"
+                           FontSize="10"
+                           TextWrapping="Wrap"
+                           Margin="0,8,0,0" />
+
                 <Border Height="1" Background="#14FFFFFF" Margin="0,12,0,2" />
 
                 <TextBlock Text="APLICATIVOS FIXADOS" Style="{StaticResource SectionLabel}" Margin="0,4,0,4" />
