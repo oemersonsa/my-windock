@@ -59,6 +59,19 @@ public partial class MainWindow : Window
     private double _magnifyEdge;
     private IconSlot? _magnifyRaisedSlot;
 
+    // Arrastar para reposicionar: slot segurado, posição inicial (coordenadas
+    // do AppsRow) e deslocamento já aplicado ao ícone durante o arrasto.
+    private IconSlot? _dragSlot;
+    private Point _dragStartPoint;
+    private bool _dragActive;
+    private double _dragDeltaX;
+
+    // Tela cheia: dock oculto enquanto um app/vídeo está em fullscreen,
+    // revelado ao encostar o mouse na borda inferior (estilo macOS).
+    private DispatcherTimer? _fullscreenTimer;
+    private bool _fullscreenHidden;
+    private bool _shownByEdge;
+
     private int _systemTickCounter;
     private ContextMenu? _openMenu;
     private WlanService.WifiState _wifi;
@@ -125,6 +138,15 @@ public partial class MainWindow : Window
             Interval = TimeSpan.FromMilliseconds(55)
         };
         _popupWatchTimer.Tick += (_, _) => WatchPopupClicks();
+
+        // Polling rápido (250ms) de tela cheia + revelação pela borda inferior;
+        // só chamadas Win32 baratas, sem custo quando nada muda.
+        _fullscreenTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _fullscreenTimer.Tick += (_, _) => UpdateFullscreenVisibility();
+        _fullscreenTimer.Start();
     }
 
     private void Window_SourceInitialized(object? sender, EventArgs e)
@@ -155,6 +177,7 @@ public partial class MainWindow : Window
         _tickTimer?.Stop();
         _refreshSoonTimer?.Stop();
         _popupWatchTimer?.Stop();
+        _fullscreenTimer?.Stop();
         _config.Save();
 
         if (_settings != null)
@@ -399,21 +422,79 @@ public partial class MainWindow : Window
 
     private void UpdateFullscreenVisibility()
     {
+        if (_closing) return;
+
         if (!_config.AutoHideFullscreen)
         {
-            if (Visibility != Visibility.Visible) Visibility = Visibility.Visible;
+            ShowDockFromFullscreen();
             return;
         }
 
         bool fullscreen = Native.IsForegroundFullscreen(_hwnd, Environment.ProcessId);
-        if (fullscreen)
+
+        if (!fullscreen)
         {
-            if (Visibility == Visibility.Visible) Visibility = Visibility.Hidden;
+            ShowDockFromFullscreen();
+            return;
         }
-        else if (Visibility != Visibility.Visible)
+
+        if (!_fullscreenHidden)
+        {
+            // Entrou em tela cheia (app, jogo ou vídeo/F11): esconde e aguarda
+            // o mouse na borda inferior para revelar, como no macOS.
+            _fullscreenHidden = true;
+            _shownByEdge = false;
+            Visibility = Visibility.Hidden;
+            return;
+        }
+
+        UpdateEdgeReveal();
+    }
+
+    private void ShowDockFromFullscreen()
+    {
+        _fullscreenHidden = false;
+        _shownByEdge = false;
+
+        if (Visibility != Visibility.Visible)
         {
             Visibility = Visibility.Visible;
             Reposition();
+        }
+    }
+
+    /// <summary>
+    /// Em tela cheia: revela o dock ao encostar o mouse na borda inferior do
+    /// monitor e o oculta de novo quando o mouse sai da borda e do dock.
+    /// </summary>
+    private void UpdateEdgeReveal()
+    {
+        if (!Native.GetCursorPos(out Native.POINT cursor)) return;
+
+        int bottom = Native.GetMonitorBottomAtPoint(cursor);
+
+        if (!_shownByEdge)
+        {
+            if (cursor.Y >= bottom - 3)
+            {
+                _shownByEdge = true;
+                Visibility = Visibility.Visible;
+                Reposition();
+            }
+            return;
+        }
+
+        // Já revelado: só esconde ao sair da faixa da borda E de fora do dock
+        // (subir da borda até os ícones não deve escondê-lo no meio do caminho).
+        bool insideDock = _hwnd != IntPtr.Zero &&
+            Native.GetWindowRect(_hwnd, out Native.RECT rect) &&
+            cursor.X >= rect.Left && cursor.X <= rect.Right &&
+            cursor.Y >= rect.Top && cursor.Y <= rect.Bottom;
+
+        if (!insideDock && cursor.Y < bottom - 14)
+        {
+            _shownByEdge = false;
+            Visibility = Visibility.Hidden;
         }
     }
 
@@ -857,6 +938,16 @@ public partial class MainWindow : Window
         {
             if (slot.Item != null) Launch(slot.Item);
         };
+
+        // Arrastar horizontalmente reposiciona o ícone fixado (ver OnSlotDrag*).
+        // O MouseLeftButtonUp precisa de handledEventsToo: o handler interno
+        // do IconSlot marca o evento como tratado ao disparar Clicked, e sem
+        // isso o WPF pula os demais handlers de MouseLeftButtonUp do slot.
+        slot.MouseLeftButtonDown += (_, e) => OnSlotDragMouseDown(slot, e);
+        slot.MouseMove += (_, e) => OnSlotDragMouseMove(slot, e);
+        slot.AddHandler(UIElement.MouseLeftButtonUpEvent,
+            new MouseButtonEventHandler((_, e) => OnSlotDragMouseUp(slot, e)), true);
+        slot.LostMouseCapture += (_, _) => CancelIconDrag(slot);
     }
 
     private void UpdateSlots()
@@ -891,6 +982,10 @@ public partial class MainWindow : Window
 
     private void OnItemClicked(DockItem item)
     {
+        // Soltar o ícone após arrastar não deve abrir/ativar o aplicativo: o
+        // clique do mouse sobe dispara antes do MouseUp que finaliza o arrasto.
+        if (_dragActive) return;
+
         if (item.Windows.Count == 0)
         {
             Launch(item);
@@ -1101,6 +1196,166 @@ public partial class MainWindow : Window
         if (index < 0 || target < 0 || target >= _config.Pinned.Count) return;
 
         (_config.Pinned[index], _config.Pinned[target]) = (_config.Pinned[target], _config.Pinned[index]);
+        _config.Save();
+        _signature = "";
+        RefreshApps(force: true);
+    }
+
+    // ------------------------------------------------------------------
+    // Arrastar para reposicionar ícones fixados
+    // ------------------------------------------------------------------
+
+    private const double DragThreshold = 6;
+
+    private List<IconSlot> PinnedSlots() =>
+        _slots.Where(s => s.Item is { IsPinned: true, Pin: not null }).ToList();
+
+    private void OnSlotDragMouseDown(IconSlot slot, MouseButtonEventArgs e)
+    {
+        if (slot.Item is not { IsPinned: true, Pin: not null }) return;
+
+        _dragSlot = slot;
+        _dragStartPoint = e.GetPosition(AppsRow);
+        _dragDeltaX = 0;
+        _dragActive = false;
+        slot.CaptureMouse();
+    }
+
+    private void OnSlotDragMouseMove(IconSlot slot, MouseEventArgs e)
+    {
+        if (_dragSlot != slot || e.LeftButton != MouseButtonState.Pressed) return;
+
+        double delta = e.GetPosition(AppsRow).X - _dragStartPoint.X;
+
+        if (!_dragActive)
+        {
+            if (Math.Abs(delta) < DragThreshold) return;
+            BeginIconDrag(slot);
+        }
+
+        _dragDeltaX = ClampDragDelta(slot, delta);
+        ApplyDragTransforms(slot, _dragDeltaX);
+    }
+
+    private void OnSlotDragMouseUp(IconSlot slot, MouseButtonEventArgs e)
+    {
+        if (_dragSlot != slot) return;
+
+        bool reorder = _dragActive;
+        double deltaX = _dragDeltaX;
+        PinnedApp? pin = slot.Item?.Pin;
+
+        // Limpa o estado antes de soltar a captura: o LostMouseCapture
+        // disparado pela liberação não deve cancelar o drop já concluído.
+        _dragSlot = null;
+        _dragActive = false;
+        _dragDeltaX = 0;
+        ResetSlotTransforms();
+        slot.Cursor = Cursors.Hand;
+        if (slot.IsMouseCaptured) slot.ReleaseMouseCapture();
+
+        if (reorder && pin != null)
+            MovePinTo(pin, DragTargetIndex(slot, deltaX));
+    }
+
+    private void CancelIconDrag(IconSlot slot)
+    {
+        if (_dragSlot != slot) return;
+
+        _dragSlot = null;
+        _dragActive = false;
+        _dragDeltaX = 0;
+        ResetSlotTransforms();
+        slot.Cursor = Cursors.Hand;
+    }
+
+    private void BeginIconDrag(IconSlot slot)
+    {
+        _dragActive = true;
+
+        // Pausa a magnificação e devolve todos os slots ao tamanho normal
+        // para o arrasto não brigar com as molas/escalas dela.
+        StopMagnificationLoop();
+        _pointerInsideDock = false;
+        ResetSlotTransforms();
+
+        slot.ScaleTransform.ScaleX = 1.12;
+        slot.ScaleTransform.ScaleY = 1.12;
+        slot.Cursor = Cursors.SizeAll;
+    }
+
+    private void ResetSlotTransforms()
+    {
+        foreach (IconSlot slot in _slots)
+        {
+            slot.ScaleTransform.ScaleX = 1;
+            slot.ScaleTransform.ScaleY = 1;
+            slot.TranslateTransform.X = 0;
+        }
+    }
+
+    private double ClampDragDelta(IconSlot slot, double delta)
+    {
+        List<IconSlot> pinned = PinnedSlots();
+        if (pinned.Count == 0) return 0;
+
+        double center = Math.Clamp(slot.BaseCenter + delta,
+            pinned[0].BaseCenter, pinned[^1].BaseCenter);
+        return center - slot.BaseCenter;
+    }
+
+    /// <summary>Índice final entre os fixados para onde o centro arrastado aponta.</summary>
+    private int DragTargetIndex(IconSlot slot, double deltaX)
+    {
+        List<IconSlot> pinned = PinnedSlots();
+        int original = pinned.IndexOf(slot);
+        double center = slot.BaseCenter + deltaX;
+
+        int target = 0;
+        for (int i = 0; i < pinned.Count; i++)
+        {
+            if (i == original) continue;
+            if (pinned[i].BaseCenter < center) target++;
+        }
+
+        return target;
+    }
+
+    private void ApplyDragTransforms(IconSlot slot, double deltaX)
+    {
+        List<IconSlot> pinned = PinnedSlots();
+        int original = pinned.IndexOf(slot);
+        int target = DragTargetIndex(slot, deltaX);
+        double slotWidth = slot.Width;
+
+        // Vizinhos entre a posição original e a de destino abrem espaço
+        // deslizando um slot para o lado do arrasto.
+        foreach (IconSlot other in pinned)
+        {
+            if (ReferenceEquals(other, slot)) continue;
+
+            int i = pinned.IndexOf(other);
+            double shift = 0;
+            if (original < target && i > original && i <= target) shift = -slotWidth;
+            else if (target < original && i >= target && i < original) shift = slotWidth;
+            other.TranslateTransform.X = shift;
+        }
+
+        slot.TranslateTransform.X = deltaX;
+    }
+
+    private void MovePinTo(PinnedApp pin, int targetIndex)
+    {
+        int index = _config.Pinned.FindIndex(p =>
+            ReferenceEquals(p, pin) ||
+            string.Equals(p.Identity, pin.Identity, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) return;
+
+        targetIndex = Math.Clamp(targetIndex, 0, _config.Pinned.Count - 1);
+        if (targetIndex == index) return;
+
+        _config.Pinned.RemoveAt(index);
+        _config.Pinned.Insert(targetIndex, pin);
         _config.Save();
         _signature = "";
         RefreshApps(force: true);
@@ -1325,6 +1580,9 @@ public partial class MainWindow : Window
 
     private void DockChrome_MouseMove(object sender, MouseEventArgs e)
     {
+        // Durante o arrasto para reposicionar, a magnificação fica pausada.
+        if (_dragSlot != null) return;
+
         if (_slots.Count == 0 || _magnifyScales.Length != _slots.Count) return;
 
         Point point = e.GetPosition(AppsRow);
@@ -1358,6 +1616,7 @@ public partial class MainWindow : Window
 
     private void StartMagnificationLoop()
     {
+        if (_dragSlot != null) return;
         if (_magnifyRendering || _slots.Count == 0) return;
 
         _lastMagnifyFrameTicks = 0;

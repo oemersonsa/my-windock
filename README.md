@@ -78,6 +78,7 @@ Para importar de novo ou trocar a lista, clique com o botão direito no fundo do
 | Clique do meio em um app | Abre uma nova instância. |
 | Botão direito no fundo do dock | Configurações, importar fixados, ocultar barra, menu de energia e sair. |
 | Arrastar `.exe` / `.lnk` para o dock | Fixa o aplicativo. |
+| Arrastar um ícone fixado para os lados | Reposiciona o ícone entre os fixados (a ordem é salva). |
 | Clique no Wi-Fi | Abre as configurações rápidas do Windows (redes). |
 | Clique no volume | Abre o controle de volume (arraste ou use Silenciar). |
 | Clique na pílula (fundo) | Abre as configurações rápidas do Windows (Win+A). |
@@ -142,6 +143,7 @@ Se algo der errado e a barra continuar oculta, execute o Gerenciador de Tarefas 
 - Ocultar a barra do Windows é feito via API não oficial (`ShowWindow` em `Shell_TrayWnd`). Atualizações do Windows podem mudar esse comportamento.
 - O Wi-Fi usa a API WLAN; o nome da rede só aparece se a localização do Windows estiver permitida. Sem essa permissão, o ícone mostra apenas se há conexão. A detecção de "sem internet" usa uma sonda de conectividade em cache (a mesma URL do NCSI), então pode levar alguns segundos para refletir uma queda.
 - A detecção da economia de energia lê o overlay de energia ativo no registro do Windows; é um indicador aproximado e pode não refletir todos os cenários de energia.
+- Com "Ocultar o dock em tela cheia" ativo, o dock some quando um app entra em tela cheia (jogos, players, F11) e reaparece ao encostar o mouse na borda inferior. A detecção usa estilo/geometria da janela em primeiro plano; o botão de tela cheia dentro de um vídeo do navegador pode não ser detectado em todos os casos, pois alguns navegadores mantêm a janela maximizada sem moldura tanto no uso normal quanto no vídeo.
 - O Menu Iniciar é aberto simulando a tecla Windows; o menu em si continua sendo o do Windows 11.
 - Janelas que já estavam maximizadas quando o dock iniciou só passam a respeitar o espaço reservado depois de serem maximizadas novamente (Win+↑).
 

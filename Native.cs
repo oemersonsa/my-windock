@@ -12,6 +12,8 @@ public static class Native
     public const int GW_OWNER = 4;
 
     public const long WS_MAXIMIZE = 0x01000000L;
+    public const long WS_CAPTION = 0x00C00000L;
+    public const long WS_THICKFRAME = 0x00040000L;
     public const long WS_EX_TOOLWINDOW = 0x00000080L;
     public const long WS_EX_NOACTIVATE = 0x08000000L;
 
@@ -27,6 +29,7 @@ public static class Native
     public const int GCLP_HICON = -14;
 
     public const uint SMTO_ABORTIFHUNG = 0x0002;
+    public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     public const int DWMWA_CLOAKED = 14;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19;
@@ -166,6 +169,9 @@ public static class Native
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
@@ -443,17 +449,69 @@ public static class Native
         GetWindowThreadProcessId(fg, out uint pid);
         if (pid == (uint)ownPid) return false;
 
-        // Janelas maximizadas não são tela cheia de verdade.
-        if ((GetStyle(fg) & WS_MAXIMIZE) != 0) return false;
-
         if (!GetWindowRect(fg, out RECT r)) return false;
         IntPtr monitor = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
         var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
         if (!GetMonitorInfo(monitor, ref mi)) return false;
 
         RECT m = mi.rcMonitor;
-        return r.Left <= m.Left + 1 && r.Top <= m.Top + 1 &&
+        bool coversMonitor = r.Left <= m.Left + 1 && r.Top <= m.Top + 1 &&
                r.Right >= m.Right - 1 && r.Bottom >= m.Bottom - 1;
+
+        long style = GetStyle(fg);
+        bool maximized = (style & WS_MAXIMIZE) != 0;
+        bool framed = (style & (WS_CAPTION | WS_THICKFRAME)) != 0;
+
+        // Maximizada com moldura é uso normal — apenas memoriza a janela
+        // (hwnd+pid) para reconhecer a transição dela para tela cheia. O
+        // retângulo dela é o da área de trabalho (não cobre o monitor
+        // inteiro), então este rastreamento precisa vir antes do teste de
+        // cobertura abaixo.
+        long key = ((long)pid << 32) | (uint)fg.ToInt64();
+        if (maximized && framed)
+        {
+            if (FramedMaximizedWindows.Count > 256) FramedMaximizedWindows.Clear();
+            FramedMaximizedWindows.Add(key);
+            return false;
+        }
+
+        if (!coversMonitor) return false;
+
+        // Tela cheia nativa (jogo, player, apresentação): não maximizada e
+        // cobrindo o monitor inteiro.
+        if (!maximized) return true;
+
+        // Maximizada sem moldura: o Chrome mantém WS_MAXIMIZE em F11/vídeo em
+        // tela cheia, apenas retirando caption/thickframe e cobrindo o
+        // monitor. Sem a transição observada (janela que já nasceu sem
+        // moldura, como a principal do Chrome), não dá para distinguir de
+        // navegação normal — nesse caso não escondemos o dock.
+        return FramedMaximizedWindows.Contains(key) && ExtendedFrameCoversMonitor(fg, m);
+    }
+
+    // Janelas já observadas maximizadas COM moldura (hwnd+pid). Acessado
+    // apenas pela thread da UI (timers do dock).
+    private static readonly HashSet<long> FramedMaximizedWindows = new();
+
+    private static bool ExtendedFrameCoversMonitor(IntPtr hwnd, RECT monitor)
+    {
+        if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT ext,
+                Marshal.SizeOf<RECT>()) != 0)
+            return false;
+
+        return ext.Left <= monitor.Left + 1 && ext.Top <= monitor.Top + 1 &&
+               ext.Right >= monitor.Right - 1 && ext.Bottom >= monitor.Bottom - 1;
+    }
+
+    /// <summary>
+    /// Borda inferior (em pixels físicos) do monitor sob o ponto — usada para
+    /// revelar o dock ao encostar o mouse na borda inferior em tela cheia.
+    /// </summary>
+    public static int GetMonitorBottomAtPoint(POINT pt)
+    {
+        IntPtr monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+        var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfo(monitor, ref mi) ? mi.rcMonitor.Bottom : int.MaxValue;
     }
 
     public static void ApplyDarkTitleBar(IntPtr hwnd)
